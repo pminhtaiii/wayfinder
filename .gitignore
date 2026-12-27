@@ -3,6 +3,8 @@
 node_modules/
 dist/
 .next/
+/apps/web/next-env.d.ts
+/apps/web/tsconfig.tsbuildinfo
 build/
 coverage/
 *.log
