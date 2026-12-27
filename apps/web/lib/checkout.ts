@@ -49,15 +49,14 @@ export async function protectCheckoutRoute() {
     redirect(hasSessionCookie ? `/login?message=session_expired` : `/login`);
   }
 
-  const accessToken = (session as { accessToken?: string }).accessToken;
-  if (!accessToken) {
+  if (!('accessToken' in session) || typeof session.accessToken !== 'string' || !session.accessToken) {
     redirect('/login');
   }
 
-  return {
-    session,
-    accessToken,
-  };
+  // Keep the route guard's own result safe to serialize as well as its session.
+  return Object.defineProperty({ session, accessToken: session.accessToken }, 'accessToken', {
+    enumerable: false,
+  });
 }
 
 export async function resolveHandoffToken(

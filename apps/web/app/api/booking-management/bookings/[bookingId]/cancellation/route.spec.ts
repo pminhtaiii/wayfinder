@@ -37,7 +37,7 @@ const mockCancelBooking = mock.fn<
   (bookingId: string, quoteId: string) => Promise<BookingManagementOutcome<CancellationResultView>>
 >();
 
-const bmResolved = path.resolve(process.cwd(), 'apps/web/lib/server/booking-management.ts');
+const bmResolved = path.resolve(__dirname, '../../../../../../lib/server/booking-management.ts');
 testRequire.cache[bmResolved] = {
   id: bmResolved,
   filename: bmResolved,
@@ -70,11 +70,11 @@ const mockCancelData: CancellationResultView = {
 
 let GET: (
   request: Request,
-  context: { params: { bookingId: string } },
+  context: { params: Promise<{ bookingId: string }> },
 ) => Promise<Response>;
 let POST: (
   request: Request,
-  context: { params: { bookingId: string } },
+  context: { params: Promise<{ bookingId: string }> },
 ) => Promise<Response>;
 
 describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/route', () => {
@@ -97,7 +97,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
       }));
 
       const req = new Request('http://localhost:3000/api/booking-management/bookings/booking-test-123/cancellation');
-      const res = await GET(req, { params: { bookingId: 'booking-test-123' } });
+      const res = await GET(req, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
 
       assert.equal(res.status, 200);
       const json = await res.json();
@@ -113,7 +113,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
       }));
 
       const req = new Request('http://localhost:3000/api/booking-management/bookings/booking-test-123/cancellation');
-      const res = await GET(req, { params: { bookingId: 'booking-test-123' } });
+      const res = await GET(req, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
 
       assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
     });
@@ -135,7 +135,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
         }));
 
         const req = new Request('http://localhost:3000/api/booking-management/bookings/booking-test-123/cancellation');
-        const res = await GET(req, { params: { bookingId: 'booking-test-123' } });
+        const res = await GET(req, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
 
         assert.equal(res.status, c.status);
         assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
@@ -157,7 +157,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ quoteId: 'quote-test-456' }),
       });
-      const res = await POST(req, { params: { bookingId: 'booking-test-123' } });
+      const res = await POST(req, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
 
       assert.equal(res.status, 200);
       assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
@@ -179,7 +179,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ quoteId: 'quote-test-456' }),
       });
-      const res = await POST(req, { params: { bookingId: 'booking-test-123' } });
+      const res = await POST(req, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
 
       assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
     });
@@ -199,7 +199,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
           body: 'not-valid-json',
         },
       );
-      await POST(reqMalformed, { params: { bookingId: 'booking-test-123' } });
+      await POST(reqMalformed, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
       assert.equal(mockCancelBooking.mock.calls[0].arguments[0], 'booking-test-123');
       assert.equal(mockCancelBooking.mock.calls[0].arguments[1], '');
 
@@ -210,7 +210,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
           method: 'POST',
         },
       );
-      await POST(reqEmpty, { params: { bookingId: 'booking-test-123' } });
+      await POST(reqEmpty, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
       assert.equal(mockCancelBooking.mock.calls[1].arguments[0], 'booking-test-123');
       assert.equal(mockCancelBooking.mock.calls[1].arguments[1], '');
 
@@ -223,7 +223,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
           body: JSON.stringify({}),
         },
       );
-      await POST(reqNoQuoteId, { params: { bookingId: 'booking-test-123' } });
+      await POST(reqNoQuoteId, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
       assert.equal(mockCancelBooking.mock.calls[2].arguments[0], 'booking-test-123');
       assert.equal(mockCancelBooking.mock.calls[2].arguments[1], '');
     });
@@ -251,7 +251,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ quoteId: 'quote-test-456' }),
         });
-        const res = await POST(req, { params: { bookingId: 'booking-test-123' } });
+        const res = await POST(req, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
 
         assert.equal(res.status, c.status);
         assert.equal(res.headers.get('Cache-Control'), 'private, no-store');

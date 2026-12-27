@@ -197,7 +197,7 @@ describe('Disruption Phase 1 (Schema & Config E2E)', () => {
       const result = envSchema.safeParse(incompleteConfig);
       expect(result.success).toBe(false);
       if (!result.success) {
-        const errorMessages = result.error.errors.map((e) => e.message);
+        const errorMessages = result.error.issues.map((e) => e.message);
         expect(errorMessages).toContain('STRIPE_SECRET_KEY is required');
         expect(errorMessages).toContain('STRIPE_WEBHOOK_SECRET is required');
       }
