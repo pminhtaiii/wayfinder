@@ -33,7 +33,7 @@ const mockGetCancellationQuote = mock.fn<
   (bookingId: string) => Promise<BookingManagementOutcome<CancellationQuoteView>>
 >();
 
-const bmResolved = path.resolve(process.cwd(), 'apps/web/lib/server/booking-management.ts');
+const bmResolved = path.resolve(__dirname, '../../../../../../../lib/server/booking-management.ts');
 testRequire.cache[bmResolved] = {
   id: bmResolved,
   filename: bmResolved,
@@ -58,7 +58,7 @@ const mockQuoteData: CancellationQuoteView = {
 
 let POST: (
   request: Request,
-  context: { params: { bookingId: string } },
+  context: { params: Promise<{ bookingId: string }> },
 ) => Promise<Response>;
 
 describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/quote/route', () => {
@@ -81,7 +81,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
       const req = new Request('http://localhost:3000/api/booking-management/bookings/booking-test-123/cancellation/quote', {
         method: 'POST',
       });
-      const res = await POST(req, { params: { bookingId: 'booking-test-123' } });
+      const res = await POST(req, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
 
       assert.equal(res.status, 200);
       assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
@@ -100,7 +100,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
       const req = new Request('http://localhost:3000/api/booking-management/bookings/booking-test-123/cancellation/quote', {
         method: 'POST',
       });
-      const res = await POST(req, { params: { bookingId: 'booking-test-123' } });
+      const res = await POST(req, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
 
       assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
     });
@@ -126,7 +126,7 @@ describe('apps/web/app/api/booking-management/bookings/[bookingId]/cancellation/
         const req = new Request('http://localhost:3000/api/booking-management/bookings/booking-test-123/cancellation/quote', {
           method: 'POST',
         });
-        const res = await POST(req, { params: { bookingId: 'booking-test-123' } });
+        const res = await POST(req, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
 
         assert.equal(res.status, c.status);
         assert.equal(res.headers.get('Cache-Control'), 'private, no-store');

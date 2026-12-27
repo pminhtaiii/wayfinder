@@ -8,16 +8,18 @@ import type { BookingDetailView } from '@shared/types/booking-management.types';
 import { MOCK_BOOKINGS } from './mock-bookings';
 
 type Props = {
-  params: {
+  params: Promise<{
     bookingId: string;
-  };
-  searchParams: {
+  }>;
+  searchParams: Promise<{
     confirmed?: string;
-  };
+  }>;
 };
 
-export default async function BookingDetailPage({ params, searchParams }: Props) {
-  const cookieHeader = headers().get('cookie') ?? '';
+export default async function BookingDetailPage({ params: route, searchParams: query }: Props) {
+  const params = await route;
+  const searchParams = await query;
+  const cookieHeader = (await headers()).get('cookie') ?? '';
   const mockScenarioMatch = cookieHeader.match(/mock-scenario=([^;]+)/);
   const mockScenario = mockScenarioMatch ? mockScenarioMatch[1].trim() : null;
 

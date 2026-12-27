@@ -131,6 +131,7 @@ function ChatWidgetInner(): JSX.Element {
   const [handoffEvent, setHandoffEvent] = useState<HandoffEvent | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [inputMessage, setInputMessage] = useState('');
+  const [isSending, setIsSending] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -220,7 +221,10 @@ function ChatWidgetInner(): JSX.Element {
   };
 
   const handleSend = () => {
-    if (!inputMessage.trim()) return;
+    if (isSending || !inputMessage.trim()) return;
+    // The first stream supplies the session ID in its final done event.
+    // Starting the next turn earlier would create a second conversation.
+    setIsSending(true);
     setErrorMessage(null);
     const controller = new AbortController();
     void consumeChatStream({
@@ -232,7 +236,7 @@ function ChatWidgetInner(): JSX.Element {
       onDone: handleDone,
       onHandoff: acceptHandoffEvent,
       onError: setErrorMessage,
-    });
+    }).finally(() => setIsSending(false));
     setInputMessage('');
   };
 
@@ -261,6 +265,8 @@ function ChatWidgetInner(): JSX.Element {
         <input
           type="text"
           placeholder="Type a message..."
+          readOnly={isSending}
+          aria-busy={isSending}
           className="form-input w-full text-sm"
           value={inputMessage}
           onChange={(e) => setInputMessage(e.target.value)}

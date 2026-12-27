@@ -1,0 +1,141 @@
+// Executes the explicitly authorized public PR merge procedure.
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readJson, withLock } from './agent-store.mjs';
+import { execute } from './pr-workflow.mjs';
+import { publicationTargets, withPublicationBody } from './publication-targets.mjs';
+import { featureBranch, validSummary } from './pr-conventions.mjs';
+
+const usage = 'Usage: node scripts/agents/merge-pr.mjs --pr <number> --authorized-pr <same number> [--root <checkout>]';
+const fullSha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
+
+/** Requires matching --pr/--authorized-pr and retained local PR identity before any remote IO.
+ * The repeated flag guards against typos; authority comes from the coordinator's explicit
+ * per-PR merge instruction plus the retained pr-workflow record.
+ * All subprocesses (including workflow status/publication) use the injected executor in tests.
+ */
+export async function runMergePr(args, dependencies = {}) {
+  if (args.length === 1 && ['--help', '-h'].includes(args[0])) return { usage };
+  const values = {};
+  for (let index = 0; index < args.length; index += 2) {
+    const name = args[index]?.slice(2);
+    const value = args[index + 1];
+    if (!args[index].startsWith('--') || !['pr', 'authorized-pr', 'root'].includes(name) || values[name] !== undefined || !value || value.startsWith('--')) throw new Error(usage);
+    values[name] = value;
+  }
+  if (!/^[1-9]\d*$/.test(values.pr ?? '') || values.pr !== values['authorized-pr']) throw new Error(`Per-PR authorization must name the requested public PR. ${usage}`);
+  const root = resolve(values.root ?? resolve(dirname(fileURLToPath(import.meta.url)), '../..'));
+  const call = (binary, argv) => (dependencies.execute ?? execute)(binary, argv, root, binary === process.execPath ? 900_000 : 120_000);
+  const git = (...argv) => call('git', argv);
+  const gh = (...argv) => call('gh', argv);
+  const json = (...argv) => JSON.parse(gh(...argv));
+  if (resolve(git('rev-parse', '--show-toplevel')) !== root) throw new Error('Root must be the Git checkout root.');
+  const primary = git('worktree', 'list', '--porcelain', '-z').split('\0')[0];
+  if (!primary.startsWith('worktree ')) throw new Error('A primary checkout is required.');
+  const repo = { root, primary: primary.slice(9) };
+  const branch = git('symbolic-ref', '--quiet', '--short', 'HEAD');
+  if (!featureBranch.test(branch)) throw new Error('A feature branch is required.');
+  const path = resolve(repo.primary, '.agent-work/pr-workflow', `${branch.slice(5)}.json`);
+  const checkRecord = record => {
+    if (record.schemaVersion !== 1 || record.branch !== branch || record.base !== 'main' || String(record.pr) !== values.pr)
+      throw new Error('Per-PR authorization does not match the retained public PR identity.');
+  };
+  const initial = await readJson(path);
+  checkRecord(initial);
+  const targets = await publicationTargets(repo, (binary, argv) => call(binary, argv));
+  if (!targets || targets.primary.repository !== initial.repository) throw new Error('Configured target does not match the retained public repository.');
+  return withLock(`${path}.merge-pr.lock`, async () => {
+    const record = await readJson(path);
+    checkRecord(record);
+    if (record.repository !== targets.primary.repository) throw new Error('Per-PR authorization repository changed.');
+    const workflow = (...argv) => JSON.parse(call(process.execPath, [resolve(root, 'scripts/agents/pr-workflow.mjs'), ...argv, '--root', root]));
+    const view = (number, repository) =>
+      json('pr', 'view', String(number), '--repo', repository, '--json', 'number,state,headRefName,headRefOid,baseRefName,isDraft,mergeable,mergeStateStatus,title,body,mergeCommit');
+    if (git('status', '--porcelain', '--untracked-files=all')) throw new Error('merge-pr requires a clean checkout.');
+    git('fetch', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/main');
+    const [behind] = git('rev-list', '--left-right', '--count', 'origin/main...HEAD').split(/\s+/).map(Number);
+    if (!Number.isSafeInteger(behind) || behind < 0) throw new Error('Could not determine main freshness.');
+    if (behind > 0) {
+      const pr = view(record.pr, record.repository);
+      const summary = pr.title?.startsWith(`${branch}: `) ? pr.title.slice(branch.length + 2) : '';
+      if (pr.state !== 'OPEN' || pr.number !== record.pr || pr.headRefName !== branch || pr.baseRefName !== 'main' || pr.headRefOid !== git('rev-parse', 'HEAD') || !validSummary(summary))
+        throw new Error('Public PR identity or summary changed before refresh.');
+      git('merge', '--no-edit', 'origin/main');
+      await withPublicationBody(repo, pr.body, body => workflow('publish', '--body-file', body, '--summary', summary, '--mode', 'push-only', '--reason', 'Authorized merge-pr main refresh'));
+    }
+    let status = workflow('status');
+    const head = git('rev-parse', 'HEAD');
+    const validateStatus = current => {
+      if (current.pr !== record.pr || current.head !== head || !fullSha.test(head)) throw new Error('Workflow status does not identify the current published PR.');
+      if (current.failedChecks?.length) throw new Error(`Failed required checks: ${current.failedChecks.map(check => `${check.name} (${check.conclusion})`).join(', ')}`);
+      if (!['READY_FOR_HUMAN', 'AWAITING_HUMAN_MERGE', 'WAITING_CI'].includes(current.status)) throw new Error(`${current.status}: ${current.reason ?? 'Public required checks are not ready.'}`);
+      // Size-based advice cannot turn an unrequested bot review into a merge requirement.
+      // After opt-in, a main refresh must not silently discard a pending request.
+      const requested = current.requestedReviewHead ?? record.requestedReviewHead;
+      if (!requested) return;
+      const policy = current.reviewPolicy;
+      if (policy?.decision !== 'MERGE_AFTER_FIXES') {
+        if (policy?.decision === 'MERGE_WITHOUT_REVIEW') throw new Error('WAIT_FOR_REVIEW: The requested review has not completed.');
+        throw new Error(`${policy?.decision ?? 'MISSING_REVIEW_POLICY'}: ${policy?.reason ?? 'Requested review policy unavailable.'}`);
+      }
+      if (!Array.isArray(policy.reviewedHeads) || !policy.reviewedHeads.includes(requested))
+        throw new Error('WAIT_FOR_REVIEW: No completed review matches the requested commit.');
+    };
+    validateStatus(status);
+    const checkRuns = (repository, sha) => json('api', '--paginate', '--slurp', `repos/${repository}/commits/${sha}/check-runs?per_page=100`).flatMap(page => page.check_runs);
+    const metadata = () =>
+      checkRuns(record.repository, head)
+        .filter(check => check.name === 'pr-metadata' && check.head_sha === head && check.app?.slug === 'github-actions')
+        .sort((left, right) => right.id - left.id)[0];
+    const beforeReady = metadata();
+    let publicReadied = false;
+    const { pr: number, repository } = record;
+    const inspect = (final = false) => {
+      const pr = view(number, repository);
+      if (
+        pr.number !== number ||
+        pr.state !== 'OPEN' ||
+        pr.headRefName !== branch ||
+        pr.baseRefName !== targets.primary.base ||
+        pr.headRefOid !== head ||
+        pr.mergeable === 'CONFLICTING' ||
+        pr.mergeStateStatus === 'BEHIND' ||
+        (final && (pr.isDraft || pr.mergeable !== 'MERGEABLE'))
+      )
+        throw new Error(`PR ${number} identity, head or merge readiness changed.`);
+      return pr;
+    };
+    if (inspect().isDraft) {
+      gh('pr', 'ready', String(number), '--repo', repository);
+      publicReadied = true;
+    }
+    const now = dependencies.now ?? (() => performance.now());
+    const deadline = now() + 2_700_000; // runtime-tests CI regularly exceeds 10 minutes
+    while (true) {
+      status = workflow('status');
+      validateStatus(status);
+      const latest = metadata();
+      if (latest?.status === 'completed' && latest.conclusion !== 'success') throw new Error(`Failed required checks: pr-metadata (${latest.conclusion})`);
+      const restarted = !publicReadied || (latest && latest.id > (beforeReady?.id ?? 0));
+      if (restarted && latest?.status === 'completed' && latest.conclusion === 'success' && ['READY_FOR_HUMAN', 'AWAITING_HUMAN_MERGE'].includes(status.status)) break;
+      if (now() >= deadline) throw new Error('Timed out waiting for final-head required checks, including pr-metadata after ready.');
+      await (dependencies.sleep ?? (ms => new Promise(done => setTimeout(done, ms))))(Math.min(15_000, deadline - now()));
+    }
+    if (git('rev-parse', 'HEAD') !== head || git('symbolic-ref', '--quiet', '--short', 'HEAD') !== branch || git('status', '--porcelain', '--untracked-files=all'))
+      throw new Error('Checkout changed before merge.');
+    inspect(true);
+    gh('pr', 'merge', String(number), '--repo', repository, '--merge', '--match-head-commit', head);
+    const pr = view(number, repository);
+    if (pr.state !== 'MERGED' || pr.headRefOid !== head || !fullSha.test(pr.mergeCommit?.oid ?? '')) throw new Error(`PR ${number} merge commit could not be confirmed.`);
+    return { status: 'MERGED', public: { number, head, mergeCommit: pr.mergeCommit.oid } };
+  });
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  runMergePr(process.argv.slice(2))
+    .then(result => console.log(JSON.stringify(result, null, 2)))
+    .catch(error => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+}

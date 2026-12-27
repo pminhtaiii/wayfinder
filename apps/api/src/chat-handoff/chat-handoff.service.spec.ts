@@ -608,6 +608,10 @@ describe('ChatHandoffService', () => {
   });
 
   describe('resolve and resolveHandoffToken', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
     it('throws ServiceUnavailableException when ACCEPT flag is off', async () => {
       jest.spyOn(configService, 'get').mockReturnValue('false');
       await expect(service.resolve('token', 'userId')).rejects.toThrow(ServiceUnavailableException);
@@ -851,6 +855,8 @@ describe('ChatHandoffService', () => {
     });
 
     it('returns an allowlisted checkout view without internal identifiers', async () => {
+      // Keep this resolution before the fixed handoff and supplier offer expire.
+      jest.useFakeTimers({ now: new Date('2026-11-30T23:55:00.000Z') });
       jest
         .spyOn(configService, 'get')
         .mockImplementation((key) =>
@@ -958,6 +964,7 @@ describe('ChatHandoffService', () => {
     });
 
     it('reports an abandoned claim as active after its recovery buffer', async () => {
+      jest.useFakeTimers({ now: new Date('2026-11-30T23:55:00.000Z') });
       jest.spyOn(service, 'resolve').mockResolvedValue({
         id: 'handoff-1',
         flightOfferId: 'offer-1',

@@ -1,14 +1,15 @@
 import Link from 'next/link';
 import styles from './register-prototype.module.css';
 
-type Props = { searchParams: { variant?: string } };
+type Props = { searchParams: Promise<{ variant?: string }> };
 type Variant = 'workspace' | 'passport' | 'precision';
 
 function variantFrom(value: string | undefined): Variant {
   return value === 'passport' || value === 'precision' ? value : 'workspace';
 }
 
-export default function RegisterPrototypePage({ searchParams }: Props): JSX.Element {
+export default async function RegisterPrototypePage({ searchParams: query }: Props): Promise<JSX.Element> {
+  const searchParams = await query;
   const variant = variantFrom(searchParams.variant);
   const copy =
     variant === 'passport'

@@ -4,6 +4,10 @@ Comprehensive instructions for writing, running, and verifying tests across the 
 
 ---
 
+## Contributor workflow checks
+
+Use `node --test tests/agents/contributor-walkthrough.test.mjs` for the disposable checkout walkthrough. Run `pnpm test:contributors` for agent and CI contracts, `node --test tests/security/sast-runner.test.mjs` for SAST comparison behavior, and `node scripts/ci/check-context.mjs` for navigation. Keep remote publication mocked. These checks cannot prove hosted enforcement, browser behavior or fulfillment. Use the affected application suites below for product changes.
+
 ## E2E Testing Instructions
 
 When the task involves writing, running, or verifying E2E tests:
@@ -89,13 +93,11 @@ Always verify the change-aware service chains locally before opening or updating
 - **API Unit Tests**: `$env:NODE_OPTIONS = "--require=$PWD/tests/ci/node-network-guard.cjs"`; `pnpm --filter @api/backend test -- --runInBand`
 - **Web Gate & Build**: `pnpm --filter @web/frontend lint` && `pnpm --filter @web/frontend typecheck` && `pnpm --filter @web/frontend build`
 - **Agent Gate & Tests**: `$env:UV_CACHE_DIR = "c:\Booking Systems\.uv-cache"`; `uv run --package agent ruff check apps/agent` && `uv run --package agent ruff format --check apps/agent`; with `$env:PYTHONPATH = "$PWD/tests/ci/python;$PWD/apps/agent/src"` run `uv run --package agent pytest apps/agent/tests -m "not redis_integration"`
-- **Windows agent timing gate**: If the guarded non-Redis suite repeatedly fails only SC-004 wall-time measurements while its isolated benchmark passes, verify the Python network guard and run the full suite once with `ABOVE_NORMAL_PRIORITY_CLASS` applied only to the Python process executing pytest; restore that process's previous class in `finally`. Keep the suite, sample counts, percentiles, and ceilings unchanged; do not use realtime or machine-wide priority changes. This is a host-specific measured timing mitigation, not a proven scanner regression. See the [T066 verification plan](../docs/superpowers/plans/2026-10-04-feature-029-agent-performance-fix.md) for the exact launcher and evidence.
+- **Windows agent timing gate**: If the guarded non-Redis suite repeatedly fails only SC-004 wall-time measurements while its isolated benchmark passes, verify the Python network guard and run the full suite once with `ABOVE_NORMAL_PRIORITY_CLASS` applied only to the Python process executing pytest; restore that process's previous class in `finally`. Keep the suite, sample counts, percentiles, and ceilings unchanged; do not use realtime or machine-wide priority changes. This is a host-specific measured timing mitigation, not a proven scanner regression. The T066 launcher and evidence are in the local verification plan.
 - **Branch Protection Requirement**: Only require `ci-status` on branch protection rules for `development`.
 
 ---
 
 ## Remote CI Pipeline Triage & Convergence
 
-When opening or updating pull requests, monitor remote CI runs and iterate on failures using the `ci-feedback-loop` skill ([`ci-feedback-loop`](../.agents/skills/ci-feedback-loop/SKILL.md)):
-- **Inspect / Monitor CI**: Run `node .agents/skills/ci-feedback-loop/scripts/inspect-ci.mjs` (append `--watch` to poll in-progress runs until conclusion).
-- **Triage & Convergence**: Map remote failing steps to local reproduction commands using the matrix above, remediate locally, push, and poll until remote conclusion is green.
+For requested publication, use the [PR feedback loop](../.agents/skills/pr-feedback-loop/SKILL.md). Inspect the current PR head, reproduce failures locally and preserve the existing expectations. See [PR workflow](../docs/agents/pr-workflow.md) for review limits and escalation.

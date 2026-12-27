@@ -351,7 +351,7 @@ describe('Feature Flag Governance & Rollout Matrix (E2E)', () => {
       const result = envSchema.safeParse(invalidConfig);
       expect(result.success).toBe(false);
       if (!result.success) {
-        const errorMessages = result.error.errors.map((e) => e.message);
+        const errorMessages = result.error.issues.map((e) => e.message);
         expect(errorMessages).toContain('Invalid config: ISSUE=true but ACCEPT=false');
       }
 

@@ -6,8 +6,8 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(
   _request: Request,
-  { params }: { params: { bookingId: string } },
+  { params }: { params: Promise<{ bookingId: string }> },
 ): Promise<NextResponse> {
-  const outcome = await getBookingDetail(params.bookingId);
+  const outcome = await getBookingDetail((await params).bookingId);
   return mapOutcomeToResponse(outcome);
 }

@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import styles from './login-prototype.module.css';
 
-type Props = { searchParams: { variant?: string } };
+type Props = { searchParams: Promise<{ variant?: string }> };
 type Variant = 'glass' | 'copilot' | 'terminal' | 'editorial' | 'minimal' | 'workspace';
 
 function selectedVariant(value: string | undefined): Variant {
@@ -14,7 +14,8 @@ function selectedVariant(value: string | undefined): Variant {
     : 'glass';
 }
 
-export default function LoginPrototypePage({ searchParams }: Props): JSX.Element {
+export default async function LoginPrototypePage({ searchParams: query }: Props): Promise<JSX.Element> {
+  const searchParams = await query;
   const variant = selectedVariant(searchParams.variant);
   const copy =
     variant === 'editorial'

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import * as path from 'node:path';
 import { before, describe, it, mock } from 'node:test';
 import type { BookingManagementOutcome } from '@shared/types/booking-management.types';
 
@@ -14,7 +13,7 @@ let nextOutcome: BookingManagementOutcome<Payload> = { ok: true, data: payload }
 // User approved removing the unused mock parameter on 2026-09-26 to satisfy lint; assertions remain unchanged.
 const mockBookingOperation = mock.fn(async (): Promise<BookingManagementOutcome<Payload>> => nextOutcome);
 
-const bookingManagementPath = path.resolve(process.cwd(), 'apps/web/lib/server/booking-management.ts');
+const bookingManagementPath = testRequire.resolve('../../../lib/server/booking-management.ts');
 testRequire.cache[bookingManagementPath] = {
   id: bookingManagementPath,
   filename: bookingManagementPath,
@@ -30,7 +29,7 @@ testRequire.cache[bookingManagementPath] = {
   },
 } as NodeModule;
 
-type RouteHandler = (request: Request, context: { params: { bookingId: string } }) => Promise<Response>;
+type RouteHandler = (request: Request, context: { params: Promise<{ bookingId: string }> }) => Promise<Response>;
 type RouteCase = { name: string; method: 'GET' | 'POST'; suffix: string; load: () => Promise<RouteHandler>; body?: object };
 
 const cases: RouteCase[] = [
@@ -82,7 +81,7 @@ async function requestRoute(route: RouteCase, handler: RouteHandler): Promise<Re
       ...(route.body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(route.body) } : {}),
     },
   );
-  return handler(request, { params: { bookingId: 'booking-test-123' } });
+  return handler(request, { params: Promise.resolve({ bookingId: 'booking-test-123' }) });
 }
 
 describe('booking-management route response parity', () => {

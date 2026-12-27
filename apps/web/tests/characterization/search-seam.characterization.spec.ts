@@ -9,6 +9,9 @@ const fixtureRequests: Array<{ method: string; pathname: string }> = [];
 let fixtureServer: Server | undefined;
 const ISO_DATE_PATTERN = /\b(?:19\d\d|20[0-2]\d)-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/;
 const departureDateInputSelector = 'input#departureDate[type="date"]';
+const departureInstant = Date.now() + 90 * 86_400_000;
+const departureDate = new Date(departureInstant).toISOString().slice(0, 10);
+const arrivalDate = new Date(departureInstant + 86_400_000).toISOString().slice(0, 10);
 
 const searchFixtureOffer = {
   id: 'char-offer-book-123',
@@ -17,8 +20,8 @@ const searchFixtureOffer = {
   flightNumber: 'MP100',
   departureAirport: 'LAX',
   arrivalAirport: 'NRT',
-  departureTime: '2026-12-01T10:00:00.000Z',
-  arrivalTime: '2026-12-02T15:00:00.000Z',
+  departureTime: `${departureDate}T10:00:00.000Z`,
+  arrivalTime: `${arrivalDate}T15:00:00.000Z`,
   duration: 660,
   stops: 0,
   price: 750,
@@ -35,10 +38,10 @@ const searchFixtureOffer = {
       operatingCarrier: 'Mock Pacific',
       departureAirport: 'LAX',
       departureTerminal: null,
-      departureTime: '2026-12-01T10:00:00.000Z',
+      departureTime: `${departureDate}T10:00:00.000Z`,
       arrivalAirport: 'NRT',
       arrivalTerminal: null,
-      arrivalTime: '2026-12-02T15:00:00.000Z',
+      arrivalTime: `${arrivalDate}T15:00:00.000Z`,
       duration: 660,
       aircraft: null,
       cabinClass: 'economy',
@@ -237,7 +240,7 @@ test.describe('Search Seam Characterization - User Flows', () => {
     await hideAgentChat(page);
     await page.getByLabel('Origin (IATA)').fill('JFK');
     await page.getByLabel('Destination (IATA)').fill('JFK');
-    await page.getByLabel('Departure Date').fill('2026-12-01');
+    await page.getByLabel('Departure Date').fill(departureDate);
     await page.getByRole('button', { name: 'Search Flights' }).click();
 
     await expect(page.locator('[role="alert"]').first()).toBeVisible();
@@ -257,7 +260,7 @@ test.describe('Search Seam Characterization - User Flows', () => {
     await hideAgentChat(page);
     await page.getByLabel('Origin (IATA)').fill('lax');
     await page.getByLabel('Destination (IATA)').fill('nrt');
-    await page.getByLabel('Departure Date').fill('2026-12-01');
+    await page.getByLabel('Departure Date').fill(departureDate);
     await page.getByRole('button', { name: 'Search Flights' }).click();
 
     await expect(
@@ -277,7 +280,7 @@ test.describe('Search Seam Characterization - User Flows', () => {
     expect(domContent).toMatch(ISO_DATE_PATTERN);
     const isoDatePrivacyScanDom = await getIsoDatePrivacyScanDom(page);
     expect(isoDatePrivacyScanDom).not.toMatch(ISO_DATE_PATTERN);
-    await expect(page.getByLabel('Departure Date')).toHaveValue('2026-12-01');
+    await expect(page.getByLabel('Departure Date')).toHaveValue(departureDate);
     expect(domContent).not.toMatch(
       /\b\d+\s+[A-Za-z0-9\s,.]+(?:Street|St|Avenue|Ave|Boulevard|Blvd|Road|Rd|Drive|Dr|Lane|Ln|Terrace|Way)\b/i,
     );
@@ -312,7 +315,7 @@ test.describe('Search Seam Characterization - User Flows', () => {
     page,
     context,
   }) => {
-    const dateValue = '2026-12-01';
+    const dateValue = departureDate;
     await authenticateSearchSession(context);
     await page.goto('/search');
     await hideAgentChat(page);

@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  allow_author_approval: false
+  auto_review:
+    enabled: false
+    drafts: false
+    auto_incremental_review: false
+    base_branches:
+      - '^main$'
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - files: context/code-standards.md
+        applyTo: '**/*.{ts,tsx,py,mjs}'

@@ -1,8 +1,10 @@
-.agents/
-.specify/
+.agents/*
+!.agents/skills/
 node_modules/
 dist/
 .next/
+/apps/web/next-env.d.ts
+/apps/web/tsconfig.tsbuildinfo
 build/
 coverage/
 *.log
@@ -25,6 +27,10 @@ __pycache__/
 .DS_Store
 Thumbs.db
 .scratch/
+.agent-work/
+.claude/skills
+.claude/worktrees/
+.claude/settings.local.json
 *.tmp
 *.swp
 .vscode/

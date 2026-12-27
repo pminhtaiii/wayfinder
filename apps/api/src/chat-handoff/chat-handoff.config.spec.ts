@@ -24,7 +24,7 @@ describe('Chat Handoff Config Validation', () => {
     const result = envSchema.safeParse(invalidConfig);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error.errors[0].message).toBe('Invalid config: ISSUE=true but ACCEPT=false');
+      expect(result.error.issues[0].message).toBe('Invalid config: ISSUE=true but ACCEPT=false');
     }
   });
 

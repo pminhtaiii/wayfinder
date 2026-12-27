@@ -2,6 +2,7 @@ node_modules
 dist
 build
 .next
+apps/web/next-env.d.ts
 out
 apps/api/prisma/migrations
 coverage

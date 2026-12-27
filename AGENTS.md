@@ -1,80 +1,22 @@
----
-description: Instructions for building the Flight Booking System
-globs: *
-alwaysApply: true
----
+# Flight Booking System
 
-<!-- BEGIN:nextjs-agent-rules -->
+Start with the [context index](context/README.md). Read only the pages needed for the change. The [workflow](context/workflow.md) covers local development and coordinated work. Use [planning](context/planning.md) for new scope or a real contract gap.
 
-# This is NOT the Next.js you know
+## Default contributor role
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
+Coordinate the request unless assigned a narrower role. Handle indivisible work directly. For delegated work, own scope, dependency order, acceptance criteria, recovery, integration and the final handoff. Workers report gaps and cannot change their own acceptance contract. A ticket status or a green check never grants publication authority.
 
-<!-- END:nextjs-agent-rules -->
+Use one route for new work. Fetch origin/main, create a fresh feat/scope-description branch and target main directly when a PR is requested. Preserve an existing checkout and inspect its state before switching. See [input readiness](context/workflow.md#input-readiness) and [branch conventions](docs/agents/pr-conventions.md).
 
-## Context Pointers
+## Project rules
 
-Never read all context files at once. Selectively read only the document required for the active task:
-
-| Task / Intent | Document to Read |
-| --- | --- |
-| In-flight feature checkpoints & immediate tasks | `context/active-feature.md` |
-| Master milestone progress & completed features | `context/progress-checker.md` |
-| System topology, module boundaries & ports | `context/architecture.md` |
-| Linting, conventions, naming & code guidelines | `context/code-standards.md` |
-| Third-party libraries & vendor configurations | `context/library-docs.md` |
-| High-level system overview & business concepts | `context/project-overview.md` |
-| TDD development workflow & lifecycle phases | `context/workflow.md` |
-| Testing, E2E runners & pre-PR validation gates | `context/testing.md` |
-
-## Core Invariants
-
-- **Sub-Agent Delegation**: Always use subagents for code implementation and code reviews to avoid context rot.
-- **Styling Rules**: Never use hardcoded hex values or raw Tailwind color classes. Always use semantic design tokens.
-- **Third-Party Libraries**: Load the library's installed skill first, then consult `context/library-docs.md` for repo-specific rules.
-- **Documentation Sync**: Update all relevant files in `context/` (e.g. `context/active-feature.md`, `context/architecture.md`) after completing any feature or slice.
-- **Fail-Fast on Repeated Failure**: If the same problem persists after one corrective prompt, stop immediately, explain the blockage, and ask the user for guidance.
-
-## Subagent Implementer Guardrails
-
-When dispatching an implementer subagent, enforce these standards in the task prompt:
-1. **Zero Type Assertions**: Never use `as SomeType` or `as any`. Use type narrowing and runtime type guards.
-2. **Clean Lint**: No unused imports or variables. Must pass package ESLint / Ruff checks.
-3. **Ports & Adapters**: Depend only on exported port interfaces (e.g. `FLIGHT_SEARCH_PORT`), never internal vendor SDKs or implementations directly.
-4. **Constructor Injection**: Inject dependencies via NestJS constructor injection; never instantiate services with `new`.
-5. **Verify Before Returning**: Execute focused tests, typecheck, and package lint locally before marking tasks complete.
-
-## Windows & Environment Rules
-
-- **PowerShell Syntax**: The shell is Windows PowerShell. Use `;` or separate command calls, never bash `&&` chains.
-- **Path Formatting**: Always use native Windows backslashes or valid absolute paths (`C:\Booking Systems\...`) when calling file tools.
-- **Background Tasks**: Never poll `manage_task status` in a loop; wait for the system's reactive background task notification.
-
-## Local Development Startup
-
-To run the full stack locally (Next.js frontend, NestJS backend, and Python agent service):
-
-1. **Docker Services**: Ensure Docker Desktop is active, then start PostgreSQL and Redis:
-   ```bash
-   docker compose up -d
-   ```
-2. **Database Setup**: Run migrations and seeding from the workspace root (or using local `prisma` package in `apps/api`):
-   ```bash
-   pnpm --filter @api/backend exec prisma migrate dev
-   pnpm --filter @api/backend exec prisma db seed
-   ```
-3. **Shared Secrets (.env)**: Ensure both `apps/api/.env` and `apps/agent/.env` contain matching secret configuration variables:
-   - `JWT_SECRET` (NextAuth token generation)
-   - `AGENT_SERVICE_API_KEY` (Gateway protection)
-   - `CLAIM_TOKEN_SECRET` (Agent user claim verification)
-4. **Execution**: Start the development servers:
-   - **Full Stack (Frontend & Backend concurrently)**: `pnpm dev`
-   - **Next.js Frontend only (Port 3000)**: `pnpm --filter @web/frontend dev`
-   - **NestJS Backend only (Port 3001)**: `pnpm --filter @api/backend dev`
-   - **Python Agent only (Port 3002)**: `uv run uvicorn agent.main:app --port 3002 --app-dir src` inside `apps/agent/`
+- Preserve the user's working tree and keep maintenance separate from feature acceptance. Never publish, merge or deploy without authorization. Local tasks finish with local verification and an honest handoff.
+- Coordinate implementation through workers with explicit paths, dependencies and acceptance criteria. Use [active tasks](context/active_task.md) for shared ownership. Keep raw evidence in the managed session. Never put credentials or traveler data in artifacts.
+- Follow [code standards](context/code-standards.md) and [library guidance](context/library-docs.md). Check the installed Next.js version and relevant bundled guide before frontend changes. If `dist/docs` is absent, use the installed README and the project's existing App Router patterns.
+- Use PowerShell on Windows. Prefer focused patches, inspect the diff and use the pinned workspace tools. Keep the canonical skills under `.agents/skills`. Run `pnpm sync:skills` to link Claude locally.
+- Start with [the affected tests](context/testing.md). Protect existing E2E assertions, fixtures and runners. Get explicit approval before modifying them. Add independent tests freely. Keep external booking and payment effects disabled during verification.
+- Report commands, outcomes, skipped checks and remaining risk. Stop after a repeated unresolved failure and explain the blocker. Use optional review and PR skills only when requested.
 
 <!-- SPECKIT START -->
-For additional context about technologies, project structure, shell commands,
-and other important information, read the current plan at
-specs/029-duffel-provider-narrowing/plan.md.
+For workflow maintenance use the [contributor plan](specs/031-contributor-workflow/plan.md) and [ticket ledger](specs/031-contributor-workflow/tickets/).
 <!-- SPECKIT END -->

@@ -46,10 +46,10 @@ export const envSchema = z
     DATABASE_URL: z.string().optional(),
     REDIS_URL: z.string().optional(),
     STRIPE_SECRET_KEY: z.string({
-      required_error: 'STRIPE_SECRET_KEY is required',
+      error: (issue) => issue.input === undefined ? 'STRIPE_SECRET_KEY is required' : undefined,
     }),
     STRIPE_WEBHOOK_SECRET: z.string({
-      required_error: 'STRIPE_WEBHOOK_SECRET is required',
+      error: (issue) => issue.input === undefined ? 'STRIPE_WEBHOOK_SECRET is required' : undefined,
     }),
     JWT_SECRET: z.string().optional(),
     ENCRYPTION_KEY: z.string().optional(),

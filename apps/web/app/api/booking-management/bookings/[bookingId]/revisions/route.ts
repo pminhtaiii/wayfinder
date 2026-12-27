@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(
   request: Request,
-  { params }: { params: { bookingId: string } },
+  { params }: { params: Promise<{ bookingId: string }> },
 ): Promise<NextResponse> {
   const url = new URL(request.url);
   const pageParam = url.searchParams.get('page');
@@ -16,7 +16,7 @@ export async function GET(
   const limit = limitParam ? parseInt(limitParam, 10) : 5;
 
   const outcome = await getItineraryRevisions(
-    params.bookingId,
+    (await params).bookingId,
     Number.isNaN(page) ? 1 : page,
     Number.isNaN(limit) ? 5 : limit,
   );

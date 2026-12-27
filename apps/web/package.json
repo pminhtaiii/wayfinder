@@ -8,7 +8,7 @@
     "check:routes": "node scripts/check-route-files.mjs",
     "start": "next start -p 3000",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "test": "playwright test --config=tests/playwright.config.ts",
     "test:characterization": "playwright test tests/characterization/ --config=tests/playwright.config.ts",
     "test:compatibility": "tsx --test lib/server/flight-search.spec.ts lib/server/booking-management.spec.ts tests/handoff-checkout-proxy.unit.ts tests/supplier-identity-injection.unit.ts"
@@ -22,8 +22,8 @@
     "clsx": "^2.1.1",
     "lucide-react": "^0.379.0",
     "maplibre-gl": "^5.24.0",
-    "next": "14.2.3",
-    "next-auth": "^4.24.7",
+    "next": "15.5.29",
+    "next-auth": "^4.24.15",
     "postcss": "^8.4.38",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
@@ -31,7 +31,7 @@
     "server-only": "^0.0.1",
     "tailwind-merge": "^2.3.0",
     "tailwindcss": "^4.0.0-alpha.1",
-    "zod": "^3.23.8"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@prisma/client": "^5.14.0",
@@ -41,7 +41,7 @@
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "eslint": "^8.57.0",
-    "eslint-config-next": "14.2.3",
+    "eslint-config-next": "15.5.29",
     "typescript": "^5.4.5"
   }
 }

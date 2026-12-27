@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const workflow = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8');
+const workflow = readFileSync(resolve(root, '.github/workflows/runtime-checks.yml'), 'utf8');
 const webPackage = JSON.parse(readFileSync(resolve(root, 'apps/web/package.json'), 'utf8'));
 const migrationHarness = resolve(root, 'tests/ci/supplier-identifiers-migration.e2e.mjs');
 const migrationHarnessUrl = pathToFileURL(migrationHarness).href;

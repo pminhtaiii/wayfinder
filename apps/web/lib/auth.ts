@@ -1,4 +1,5 @@
-import type { NextAuthOptions } from 'next-auth';
+import type { NextAuthOptions, Session } from 'next-auth';
+import type { JWT } from 'next-auth/jwt';
 import CredentialsProvider from 'next-auth/providers/credentials';
 
 const createCredentialsProvider =
@@ -23,6 +24,23 @@ export function getAuthCookieConfig(
         secure: isSecure,
       },
     },
+  };
+}
+
+function sessionCallback(forSessionEndpoint: boolean) {
+  return ({ session, token }: { session: Session; token: JWT }) => {
+    if (session.user && typeof token.id === 'string') {
+      Object.assign(session.user, { id: token.id });
+    }
+    // React can serialize awaited server values in the development Flight stream.
+    // Only the authenticated session endpoint should serialize the bearer token.
+    if (typeof token.accessToken === 'string') {
+      Object.defineProperty(session, 'accessToken', {
+        value: token.accessToken,
+        enumerable: forSessionEndpoint,
+      });
+    }
+    return session;
   };
 }
 
@@ -109,15 +127,7 @@ export const authOptions: NextAuthOptions = {
       }
       return token;
     },
-    async session({ session, token }) {
-      if (token) {
-        (session as { accessToken?: unknown }).accessToken = token.accessToken;
-        if (session.user) {
-          (session.user as { id?: string }).id = token.id as string;
-        }
-      }
-      return session;
-    },
+    session: sessionCallback(false),
   },
   pages: {
     signIn: '/login',
@@ -126,4 +136,9 @@ export const authOptions: NextAuthOptions = {
     strategy: 'jwt',
   },
   secret: process.env.NEXTAUTH_SECRET || 'nextauth_test_secret_12345',
+};
+
+export const apiAuthOptions: NextAuthOptions = {
+  ...authOptions,
+  callbacks: { ...authOptions.callbacks, session: sessionCallback(true) },
 };

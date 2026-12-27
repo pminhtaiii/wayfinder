@@ -2197,16 +2197,28 @@ test('Issue 7: resolveTargetFiles returns passed: false on git failure and runSa
   assert.equal(threwDiff.passed, false);
   assert.ok(threwDiff.errors.some((e) => e.includes('[Git Diff Error]')));
 
-  // 3. runSastScan in diff mode fails closed when git diff fails
+  // A missing comparison ref must never silently reduce coverage to the working tree.
+  const comparisons = [];
   const failedScan = runSastScan({
     mode: 'diff',
     rootDir: repoRoot,
-    execFn: () => ({
-      status: 128,
-      stdout: '',
-      stderr: 'fatal: ambiguous argument "origin/development...HEAD"',
-    }),
+    execFn: (_, args) => {
+      comparisons.push(args.at(-1));
+      return { status: 128, stdout: '', stderr: 'fatal: ambiguous argument "origin/main...HEAD"' };
+    },
   });
+  assert.deepEqual(comparisons, ['origin/main...HEAD']);
+  const comparison = 'HEAD~2...HEAD';
+  runSastScan({
+    mode: 'diff',
+    rootDir: repoRoot,
+    diffBase: comparison,
+    execFn: (_, args) => {
+      comparisons.push(args.at(-1));
+      return { status: 128, stderr: 'missing ref' };
+    },
+  });
+  assert.deepEqual(comparisons, ['origin/main...HEAD', comparison]);
 
   assert.equal(
     failedScan.passed,
