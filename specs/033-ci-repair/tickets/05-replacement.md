@@ -4,10 +4,10 @@
 
 **Blocked by:** 01, 02, 03, 04
 
-**Status:** pending-dependencies
+**Status:** done
 
-- [ ] The new PR targets main and contains the original workflow commit. Close #391 only when superseded.
-- [ ] Verify every applicable job for the latest head and leave the PR unmerged for review.
+- [x] The new PR targets main and contains the original workflow commit. Close #391 only when superseded.
+- [x] Verify every applicable job for the latest head and leave the PR unmerged for review.
 
 ## Ownership and verification
 

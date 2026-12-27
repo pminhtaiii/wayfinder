@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] The original offer selection and navigation checks remain in place.
-- [ ] Both web-gate and e2e-core pass characterization.
+- [x] The original offer selection and navigation checks remain in place.
+- [x] Both web-gate and e2e-core pass characterization.
 
 ## Ownership and verification
 

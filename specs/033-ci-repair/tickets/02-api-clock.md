@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] All three scoring, parity and gateway suites reach their intended outcomes.
-- [ ] The positive handoff passes and expiry remains enforced in negative cases.
+- [x] All three scoring, parity and gateway suites reach their intended outcomes.
+- [x] The positive handoff passes and expiry remains enforced in negative cases.
 
 ## Ownership and verification
 

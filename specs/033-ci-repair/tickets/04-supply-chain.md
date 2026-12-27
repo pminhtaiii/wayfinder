@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] Strict scanning and the reviewed patch validation remain enabled.
-- [ ] Preserve expiry enforcement. A failed producer must remain visible if its artifact is absent.
+- [x] Strict scanning and the reviewed patch validation remain enabled.
+- [x] Preserve expiry enforcement. A failed producer must remain visible if its artifact is absent.
 
-- [ ] Reuse the previously verified Next 15, Zod 4, bcrypt and lockfile changes. Preserve response handling, session safety and validation errors.
+- [x] Reuse the previously verified Next 15, Zod 4, bcrypt and lockfile changes. Preserve response handling, session safety and validation errors.
 
 ## Ownership and verification
 
