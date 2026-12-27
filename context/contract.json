@@ -1,0 +1,25 @@
+{
+  "requiredDocuments": [
+    "AGENTS.md",
+    "context/README.md",
+    "context/active-feature.md",
+    "context/active_task.md",
+    "context/architecture.md",
+    "context/code-standards.md",
+    "context/library-docs.md",
+    "context/planning.md",
+    "context/progress-checker.md",
+    "context/project-overview.md",
+    "context/testing.md",
+    "context/workflow.md"
+  ],
+  "requiredSkillStages": [
+    {
+      "skill": "verify-task",
+      "stage": "Task briefs and handoffs",
+      "path": ".agents/skills/verify-task/SKILL.md"
+    }
+  ],
+  "facts": {},
+  "authorizationReferences": []
+}
