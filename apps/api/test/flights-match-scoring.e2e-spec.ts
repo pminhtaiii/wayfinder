@@ -41,10 +41,11 @@ type SearchResult = {
   };
 };
 
+const departureDate = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
 const SEARCH_BODY = {
   origin: 'HAN',
   destination: 'SGN',
-  departureDate: '2026-10-15',
+  departureDate,
   adults: 1,
   cabinClass: 'economy',
 };
@@ -89,14 +90,14 @@ function createOffer(fixture: FixtureOffer): DuffelOffer {
     : [
         {
           ...directSegment,
-          arriving_at: '2026-10-15T11:00:00',
+          arriving_at: `${departureDate}T11:00:00`,
           destination: { id: 'BKK', name: 'Suvarnabhumi Airport', iata_code: 'BKK', type: 'airport' },
           duration: 'PT2H00M',
         },
         {
           ...directSegment,
           id: `${fixture.id}_segment_2`,
-          departing_at: '2026-10-15T12:00:00',
+          departing_at: `${departureDate}T12:00:00`,
           origin: { id: 'BKK', name: 'Suvarnabhumi Airport', iata_code: 'BKK', type: 'airport' },
           duration: 'PT2H30M',
         },
@@ -124,15 +125,15 @@ function createOfferRequest(): DuffelOfferRequest {
   const offers = [
     createOffer({
       id: 'off_match_vn', carrierCode: 'VN', carrierName: 'Vietnam Airlines', flightNumber: '101',
-      price: '100.00', departureAt: '2026-10-15T08:00:00', arrivalAt: '2026-10-15T10:10:00', duration: 'PT2H10M', stops: 0,
+      price: '100.00', departureAt: `${departureDate}T08:00:00`, arrivalAt: `${departureDate}T10:10:00`, duration: 'PT2H10M', stops: 0,
     }),
     createOffer({
       id: 'off_match_sq', carrierCode: 'SQ', carrierName: 'Singapore Airlines', flightNumber: '201',
-      price: '160.00', departureAt: '2026-10-15T09:00:00', arrivalAt: '2026-10-15T14:30:00', duration: 'PT4H30M', stops: 1,
+      price: '160.00', departureAt: `${departureDate}T09:00:00`, arrivalAt: `${departureDate}T14:30:00`, duration: 'PT4H30M', stops: 1,
     }),
     createOffer({
       id: 'off_match_ba', carrierCode: 'BA', carrierName: 'British Airways', flightNumber: '301',
-      price: '130.00', departureAt: '2026-10-15T13:00:00', arrivalAt: '2026-10-15T15:45:00', duration: 'PT2H45M', stops: 0,
+      price: '130.00', departureAt: `${departureDate}T13:00:00`, arrivalAt: `${departureDate}T15:45:00`, duration: 'PT2H45M', stops: 0,
     }),
   ];
   return { id: 'or_match_contract', offers, slices: offers[0].slices, passengers: offers[0].passengers };
@@ -984,32 +985,32 @@ describe('Flight match scoring (E2E)', (): void => {
       // Offer A (idx 0): 1 stop, $100, 120 min, 10:00 (daytime) -> tier 1 (stops) places it 6th
       createOffer({
         id: 'off_tie_a', carrierCode: 'VN', carrierName: 'Vietnam Airlines', flightNumber: '101',
-        price: '100.00', departureAt: '2026-10-15T10:00:00', arrivalAt: '2026-10-15T14:30:00', duration: 'PT2H00M', stops: 1,
+        price: '100.00', departureAt: `${departureDate}T10:00:00`, arrivalAt: `${departureDate}T14:30:00`, duration: 'PT2H00M', stops: 1,
       }),
       // Offer B (idx 1): 0 stops, $200, 120 min, 10:00 (daytime) -> tier 2 (price) places it 5th
       createOffer({
         id: 'off_tie_b', carrierCode: 'VN', carrierName: 'Vietnam Airlines', flightNumber: '102',
-        price: '200.00', departureAt: '2026-10-15T10:00:00', arrivalAt: '2026-10-15T12:00:00', duration: 'PT2H00M', stops: 0,
+        price: '200.00', departureAt: `${departureDate}T10:00:00`, arrivalAt: `${departureDate}T12:00:00`, duration: 'PT2H00M', stops: 0,
       }),
       // Offer C (idx 2): 0 stops, $100, 180 min, 10:00 (daytime) -> tier 3 (duration) places it 4th
       createOffer({
         id: 'off_tie_c', carrierCode: 'VN', carrierName: 'Vietnam Airlines', flightNumber: '103',
-        price: '100.00', departureAt: '2026-10-15T10:00:00', arrivalAt: '2026-10-15T13:00:00', duration: 'PT3H00M', stops: 0,
+        price: '100.00', departureAt: `${departureDate}T10:00:00`, arrivalAt: `${departureDate}T13:00:00`, duration: 'PT3H00M', stops: 0,
       }),
       // Offer D (idx 3): 0 stops, $100, 120 min, 02:00 (red-eye) -> tier 4 (red-eye penalty) places it 3rd
       createOffer({
         id: 'off_tie_d', carrierCode: 'VN', carrierName: 'Vietnam Airlines', flightNumber: '104',
-        price: '100.00', departureAt: '2026-10-15T02:00:00', arrivalAt: '2026-10-15T04:00:00', duration: 'PT2H00M', stops: 0,
+        price: '100.00', departureAt: `${departureDate}T02:00:00`, arrivalAt: `${departureDate}T04:00:00`, duration: 'PT2H00M', stops: 0,
       }),
       // Offer E (idx 4): 0 stops, $100, 120 min, 10:00 (daytime) -> tier 5 (index 4 < 5) places it 1st
       createOffer({
         id: 'off_tie_e', carrierCode: 'VN', carrierName: 'Vietnam Airlines', flightNumber: '105',
-        price: '100.00', departureAt: '2026-10-15T10:00:00', arrivalAt: '2026-10-15T12:00:00', duration: 'PT2H00M', stops: 0,
+        price: '100.00', departureAt: `${departureDate}T10:00:00`, arrivalAt: `${departureDate}T12:00:00`, duration: 'PT2H00M', stops: 0,
       }),
       // Offer F (idx 5): 0 stops, $100, 120 min, 10:00 (daytime) -> tier 5 (index 5 > 4) places it 2nd
       createOffer({
         id: 'off_tie_f', carrierCode: 'VN', carrierName: 'Vietnam Airlines', flightNumber: '106',
-        price: '100.00', departureAt: '2026-10-15T10:00:00', arrivalAt: '2026-10-15T12:00:00', duration: 'PT2H00M', stops: 0,
+        price: '100.00', departureAt: `${departureDate}T10:00:00`, arrivalAt: `${departureDate}T12:00:00`, duration: 'PT2H00M', stops: 0,
       }),
     ];
 

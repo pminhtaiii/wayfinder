@@ -202,7 +202,7 @@ test('root and API/Web lint scripts invoke the local type guard', () => {
 });
 
 test('API and Web CI gates use the two-commit checkout base for the guard', () => {
-  const workflow = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
+  const workflow = readFileSync(join(root, '.github', 'workflows', 'runtime-checks.yml'), 'utf8');
 
   for (const jobName of ['api-gate', 'web-gate']) {
     const job = workflow.match(

@@ -9,7 +9,7 @@ import { evaluateCiStatus, SERVICE_CHAINS } from '../../scripts/ci/evaluate-ci-s
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const evaluatorPath = resolve(root, 'scripts/ci/evaluate-ci-status.mjs');
-const workflowPath = resolve(root, '.github/workflows/ci.yml');
+const workflowPath = resolve(root, '.github/workflows/runtime-checks.yml');
 const services = SERVICE_CHAINS;
 const jobIds = ['detect-changes', ...Object.values(services).flat()];
 const smokeAndSanityJob = 'smoke-and-sanity';
@@ -36,7 +36,7 @@ function validResults(changes = {}) {
 }
 
 function workflow() {
-  assert.ok(existsSync(workflowPath), 'expected .github/workflows/ci.yml to exist');
+  assert.ok(existsSync(workflowPath), 'expected .github/workflows/runtime-checks.yml to exist');
   return readFileSync(workflowPath, 'utf8');
 }
 
@@ -123,36 +123,14 @@ test('API and web gates check changed TypeScript after install against the PR ba
   );
 });
 
-test('detect-changes always runs the agent CLI tests after Node setup', () => {
-  const detect = jobBlock(workflow(), 'detect-changes');
-  const setupNode = stepBlock(detect, 'Set up Node 20');
-  const contextTests = stepBlock(detect, 'Test agent context CLI');
-  const workTests = stepBlock(detect, 'Test agent work CLI');
-  const workflowContracts = stepBlock(detect, 'Verify workflow contract');
-
-  assert.match(contextTests, /node --test tests\/ci\/agent-context\.test\.mjs/);
-  assert.match(workTests, /node --test tests\/ci\/agent-work\.test\.mjs/);
-  assert.ok(
-    detect.indexOf(contextTests) > detect.indexOf(setupNode),
-    'agent context tests must run after Node setup',
-  );
-  assert.ok(
-    detect.indexOf(workTests) > detect.indexOf(contextTests),
-    'agent work tests must run after the agent context tests',
-  );
-  assert.ok(
-    detect.indexOf(workTests) < detect.indexOf(workflowContracts),
-    'agent tests must run before the workflow contract checks',
-  );
-  for (const agentTest of [contextTests, workTests]) {
-    assert.doesNotMatch(agentTest, /^\s+if:/m, 'agent CLI tests must run unconditionally');
-  }
-  assert.doesNotMatch(detect, /^[\t\x20]{4}if:/m, 'detect-changes must remain unconditional');
-  assert.doesNotMatch(
-    detect,
-    /pnpm install/,
-    'the standalone CLI tests must not require dependency installation',
-  );
+test('contributor tooling runs the CLI suites independently of app changes', () => {
+  const source = readFileSync(resolve(root, '.github/workflows/contributor-checks.yml'), 'utf8');
+  const job = jobBlock(source, 'contributor-tooling-tests');
+  assert.match(job, /run: pnpm run test:contributors/);
+  assert.doesNotMatch(job, /^    if:/m);
+  const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+  assert.ok(manifest.scripts['test:contributors'].includes('tests/agents/'));
+  assert.doesNotMatch(jobBlock(workflow(), 'detect-changes'), /^    if:/m);
 });
 
 function jobIfExpression(job) {
@@ -347,8 +325,8 @@ test('workflow envelope uses the stable event, permissions, concurrency, and tim
   const source = workflow();
   assertContains(
     source,
-    /^on:\s*\n\s+pull_request:\s*\n\s+branches:\s*(?:\[development\]|\n\s+- development)\s*\n\s+schedule:\s*\n\s+- cron:\s*['"][^'"]+['"]\s*$/m,
-    'workflow must target development pull requests and periodic scans',
+    /^on:\s*\n\s+pull_request:\s*\n\s+branches:\s*\[development, main\]\s*\n\s+schedule:\s*\n\s+- cron:\s*['"][^'"]+['"]\s*$/m,
+    'workflow must target development and main pull requests and periodic scans',
   );
   assertContains(
     source,

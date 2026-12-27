@@ -6,9 +6,7 @@ const positiveIntegerDuration = z
   .transform((value: string): number => Number(value))
   .refine(Number.isSafeInteger, 'must be a safe integer');
 
-const durationWithDefault = (
-  defaultMs: number,
-): z.ZodEffects<z.ZodOptional<typeof positiveIntegerDuration>, number, string | undefined> =>
+const durationWithDefault = (defaultMs: number) =>
   positiveIntegerDuration
     .optional()
     .transform((value: number | undefined): number => value ?? defaultMs);

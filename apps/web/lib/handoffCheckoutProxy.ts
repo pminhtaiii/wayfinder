@@ -18,7 +18,7 @@ export async function proxyHandoffCheckout(
     });
   }
   const session = (await getServerSession(authOptions)) as { accessToken?: unknown } | null;
-  const handoffToken = cookies().get(HANDOFF_COOKIE_NAME)?.value;
+  const handoffToken = (await cookies()).get(HANDOFF_COOKIE_NAME)?.value;
   if (!session || typeof session.accessToken !== 'string' || !handoffToken) {
     return new Response(JSON.stringify({ error: 'Checkout unavailable' }), {
       status: 401,

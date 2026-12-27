@@ -3,12 +3,13 @@ import { redirect } from 'next/navigation';
 const LOCAL_OFFER_ID_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
 
 type Props = {
-  searchParams: {
+  searchParams: Promise<{
     offerId?: string | string[];
-  };
+  }>;
 };
 
-export default function CheckoutPage({ searchParams }: Props): never {
+export default async function CheckoutPage({ searchParams: query }: Props): Promise<never> {
+  const searchParams = await query;
   const offerId = searchParams.offerId;
   if (!isLocalOfferId(offerId)) redirect('/search');
 

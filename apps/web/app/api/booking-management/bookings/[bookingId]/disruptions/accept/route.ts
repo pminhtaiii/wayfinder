@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(
   request: Request,
-  { params }: { params: { bookingId: string } },
+  { params }: { params: Promise<{ bookingId: string }> },
 ): Promise<NextResponse> {
   let revisionId = '';
   try {
@@ -18,6 +18,6 @@ export async function POST(
     // Empty body
   }
 
-  const outcome = await acceptDisruption(params.bookingId, revisionId);
+  const outcome = await acceptDisruption((await params).bookingId, revisionId);
   return mapOutcomeToResponse(outcome);
 }

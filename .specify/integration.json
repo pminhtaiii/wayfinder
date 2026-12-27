@@ -1,15 +1,13 @@
 {
-  "version": "0.11.6",
+  "version": "1.2.0",
   "integration_state_schema": 1,
-  "installed_integrations": [
-    "codex"
-  ],
+  "installed_integrations": ["copilot"],
   "integration_settings": {
-    "codex": {
+    "copilot": {
       "script": "ps",
       "invoke_separator": "-"
     }
   },
-  "integration": "codex",
-  "default_integration": "codex"
+  "integration": "copilot",
+  "default_integration": "copilot"
 }

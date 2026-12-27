@@ -7,13 +7,14 @@ import { listBookings } from '@/lib/server/booking-management';
 import type { BookingListView } from '@shared/types/booking-management.types';
 
 type BookingsPageProps = {
-  searchParams: {
+  searchParams: Promise<{
     tab?: string;
     page?: string;
-  };
+  }>;
 };
 
-export default async function BookingsPage({ searchParams }: BookingsPageProps) {
+export default async function BookingsPage({ searchParams: query }: BookingsPageProps) {
+  const searchParams = await query;
   const tab: BookingTab = searchParams.tab === 'past' ? 'past' : 'upcoming';
   const requestedPage = Number(searchParams.page);
   const page = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
@@ -22,7 +23,7 @@ export default async function BookingsPage({ searchParams }: BookingsPageProps) 
 
   if (!outcome.ok) {
     if (outcome.reason === 'UNAUTHENTICATED') {
-      const cookieHeader = headers().get('cookie') ?? '';
+      const cookieHeader = (await headers()).get('cookie') ?? '';
       const hasSessionCookie =
         cookieHeader.includes('next-auth') || cookieHeader.includes('__Secure-next-auth');
       redirect(hasSessionCookie ? '/login?message=session_expired' : '/login');

@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const workflow = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8');
+const workflow = readFileSync(resolve(root, '.github/workflows/runtime-checks.yml'), 'utf8');
 
 test('security change detection includes pnpm workspace configuration', () => {
   const lines = workflow.split(/\r?\n/);

@@ -1,0 +1,119 @@
+name: Booking intake
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/booking-intake.yml'
+      - 'apps/agent/**'
+      - 'apps/api/**/chat*/**'
+      - 'apps/web/**/chat*/**'
+      - 'apps/web/tests/chat-*.spec.ts'
+      - 'apps/web/tests/handoff-*'
+      - 'apps/web/tests/playwright.config.ts'
+      - 'packages/shared/**'
+
+permissions:
+  contents: read
+
+jobs:
+  chat-handoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d test_db"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/test_db
+      FRONTEND_URL: http://127.0.0.1:3000
+      # The signed-in dashboard and profile fetches run on the Next server.
+      FLIGHT_SEARCH_FIXTURE_API_URL: http://127.0.0.1:3001
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Use LF checkout behavior
+        run: git config --global core.autocrlf input
+      - name: Checkout pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Set up pnpm 10.34.5
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 10.34.5
+      - name: Set up Node 20
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Prepare the registration API and disposable test database
+        run: |
+          pnpm build:shared
+          pnpm --filter @api/backend prisma:generate
+          pnpm --filter @api/backend exec prisma migrate deploy
+          pnpm --filter @api/backend build
+      - name: Ensure Playwright can use the configured Chrome channel
+        run: google-chrome --version || pnpm --filter @web/frontend exec playwright install --with-deps chrome
+      - name: Exercise chat readiness, streaming and checkout handoff in Chrome
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/tests/ci/node-network-guard.cjs
+        run: >-
+          pnpm --filter @web/frontend exec playwright test --config=tests/playwright.config.ts
+          tests/chat-booking-readiness.spec.ts tests/chat-direct-stream.spec.ts tests/chat-checkout-handoff.spec.ts
+
+  chat-admission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: test
+      JWT_SECRET: ci-not-a-secret-jwt
+      AGENT_SERVICE_API_KEY: ci-not-a-secret-agent-key
+      CLAIM_TOKEN_SECRET: ci-not-a-secret-claim-key
+      NESTJS_API_URL: http://127.0.0.1:3001/api
+      MIMO_API_KEY: test-mimo-key
+      MIMO_API_URL: http://127.0.0.1:8000
+      TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.tiktoken_cache
+    steps:
+      - name: Use LF checkout behavior
+        run: git config --global core.autocrlf input
+      - name: Checkout pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Set up uv 0.12.0 and Python 3.11
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: 0.12.0
+          python-version: '3.11'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install Python 3.11
+        run: uv python install 3.11
+      - name: Install Agent dependencies from root lock
+        run: uv sync --locked --package agent
+      - name: Pre-warm tiktoken cache
+        run: uv run python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+      - name: Run Agent unit tests with loopback-only network
+        env:
+          PYTHONPATH: ${{ github.workspace }}/tests/ci/python:${{ github.workspace }}/apps/agent/src
+          TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.tiktoken_cache
+        run: uv run --package agent pytest apps/agent/tests/test_chat_admission.py apps/agent/tests/test_handoff_nodes.py --strict-markers

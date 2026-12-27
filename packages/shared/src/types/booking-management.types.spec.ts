@@ -130,7 +130,7 @@ describe('Booking Management shared contracts', () => {
           message: 'Unexpected reason',
           retryable: false,
         }),
-      /invalid_enum_value/i,
+      /invalid_value/i,
     );
     assert.throws(() => BookingListViewSchema.parse({ ...list, duffelOrderId: 'ord_123' }));
     assert.throws(() =>

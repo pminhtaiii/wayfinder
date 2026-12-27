@@ -1,0 +1,156 @@
+name: Contributor checks
+
+on:
+  push:
+    branches: [development, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: contributor-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Canonical candidate identity for every staged lane. H is the checked-out candidate, B is the
+  # event base and M is the generated merge SHA; they are recorded separately and never assumed equal.
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+  MERGE_SHA: ${{ github.sha }}
+
+jobs:
+  # Canonical Ubuntu checks with stable OS-independent check names.
+  static-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Select pinned pnpm version
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 10.34.5
+      - name: Verify the checked-out head is the candidate
+        shell: bash
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$HEAD_SHA" ]; then
+            echo "Checked out $actual but the candidate head is $HEAD_SHA" >&2
+            exit 1
+          fi
+          echo "head=$HEAD_SHA base=${BASE_SHA:-none} merge=${MERGE_SHA:-none} os=${{ runner.os }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Lint API, shared types and web application
+        run: |
+          pnpm exec eslint "apps/api/**/*.ts" "packages/shared/**/*.ts" --max-warnings 0
+          pnpm --filter @web/frontend lint
+      - name: Check workflow formatting
+        run: pnpm exec prettier --check ".github/workflows/*.yml"
+
+  static-types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Select pinned pnpm version
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 10.34.5
+      - name: Verify the checked-out head is the candidate
+        shell: bash
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$HEAD_SHA" ]; then
+            echo "Checked out $actual but the candidate head is $HEAD_SHA" >&2
+            exit 1
+          fi
+          echo "head=$HEAD_SHA base=${BASE_SHA:-none} merge=${MERGE_SHA:-none} os=${{ runner.os }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck repository JavaScript and TypeScript
+        run: |
+          pnpm build:shared
+          pnpm --filter @api/backend prisma:generate
+          pnpm --filter @api/backend exec tsc --noEmit
+          pnpm --filter @web/frontend typecheck
+
+  repository-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+          # The admitted base commit must exist locally for the range scan to be admissible; a shallow
+          # checkout would make every pull-request scan refuse rather than scan.
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Select pinned pnpm version
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 10.34.5
+      - name: Verify the checked-out head is the candidate
+        shell: bash
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$HEAD_SHA" ]; then
+            echo "Checked out $actual but the candidate head is $HEAD_SHA" >&2
+            exit 1
+          fi
+          echo "head=$HEAD_SHA base=${BASE_SHA:-none} merge=${MERGE_SHA:-none} os=${{ runner.os }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check context consistency
+        run: node scripts/ci/check-context.mjs
+      - name: Check tracked files
+        run: node scripts/ci/check-tracked-files.mjs
+      - name: Check agent skill layout
+        run: pnpm check:skills
+
+  contributor-tooling-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Select pinned pnpm version
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 10.34.5
+      - name: Verify the checked-out head is the candidate
+        shell: bash
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$HEAD_SHA" ]; then
+            echo "Checked out $actual but the candidate head is $HEAD_SHA" >&2
+            exit 1
+          fi
+          echo "head=$HEAD_SHA base=${BASE_SHA:-none} merge=${MERGE_SHA:-none} os=${{ runner.os }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      # The complete contributor selector runs here independently of the build lane.
+      - name: Test contributor helpers
+        run: pnpm run test:contributors

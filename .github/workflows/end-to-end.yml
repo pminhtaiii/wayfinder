@@ -1,0 +1,272 @@
+name: End-to-end run
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      relevant: ${{ steps.scope.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Check protected changes against the base
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo 'relevant=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          policy=scripts/ci/e2e-policy.mjs
+          if git cat-file -e "$BASE:$policy" 2>/dev/null; then
+            git show "$BASE:$policy" > "$RUNNER_TEMP/base-policy.mjs"
+            node "$RUNNER_TEMP/base-policy.mjs" ci
+          else
+            # First adoption has no base policy. Do not expose review credentials to candidate code.
+            echo 'relevant=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  e2e-core:
+    needs: e2e-policy
+    if: needs.e2e-policy.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PLAYWRIGHT_FRONTEND_ONLY: 'true'
+    steps:
+      - name: Use LF checkout behavior
+        run: git config --global core.autocrlf input
+      - name: Checkout pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Set up pnpm 10.34.5
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 10.34.5
+      - name: Set up Node 20
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build shared package
+        run: pnpm build:shared
+      - name: Ensure Playwright can use the configured Chrome channel
+        id: browser
+        run: google-chrome --version || pnpm --filter @web/frontend exec playwright install --with-deps chrome
+      - name: Generate client types for Nest passenger validation
+        id: prisma
+        run: pnpm --filter @api/backend prisma:generate
+      - name: Run web interface characterization
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        timeout-minutes: 20
+        run: pnpm --filter @web/frontend test:interface
+      - name: Check browser checkout through NextAuth and Nest
+        if: ${{ !cancelled() && steps.prisma.outcome == 'success' }}
+        run: pnpm --filter @web/frontend test:checkout
+
+  e2e-integration:
+    needs: e2e-policy
+    if: needs.e2e-policy.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/smoke_test?schema=public
+      REDIS_URL: redis://127.0.0.1:6379/0
+      JWT_SECRET: ci-not-a-secret-jwt
+      AGENT_SERVICE_API_KEY: ci-not-a-secret-agent-key
+      CLAIM_TOKEN_SECRET: ci-not-a-secret-claim-key
+      ATTESTATION_SECRET: ci-not-a-secret-attestation
+      ENCRYPTION_KEY: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      CHAT_ENCRYPTION_KEY: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      STRIPE_SECRET_KEY: sk_test_ci_not_a_secret
+      STRIPE_WEBHOOK_SECRET: whsec_ci_not_a_secret
+      DUFFEL_ACCESS_TOKEN: duffel_test_ci_not_a_secret
+      NEXTAUTH_SECRET: ci-non-production-secret
+      NEXTAUTH_URL: http://127.0.0.1:3000
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:3001
+      NEXT_PUBLIC_AGENT_URL: http://127.0.0.1:3002
+      NEXT_PUBLIC_FEATURE_FLAG_BOOKING_READINESS: 'true'
+      NEXT_PUBLIC_FEATURE_FLAG_CHAT_HANDOFF: 'true'
+      FEATURE_FLAG_BOOKING_READINESS: 'true'
+      FEATURE_FLAG_CHAT_HANDOFF_ISSUE: 'true'
+      FEATURE_FLAG_CHAT_HANDOFF_ACCEPT: 'true'
+      SMOKE_MOCK_URL: http://127.0.0.1:4010
+      DUFFEL_API_URL: http://127.0.0.1:4010
+      STRIPE_API_URL: http://127.0.0.1:4010
+      AGENT_SERVICE_URL: http://127.0.0.1:3002
+      NESTJS_API_URL: http://127.0.0.1:3001/api
+      API_URL: http://127.0.0.1:3001
+      TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.tiktoken_cache
+    steps:
+      - name: Use LF checkout behavior
+        run: git config --global core.autocrlf input
+      - name: Checkout pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Set up pnpm 10.34.5
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 10.34.5
+      - name: Set up Node 20
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Set up uv 0.12.0 and Python 3.11
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: 0.12.0
+          python-version: '3.11'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install Python 3.11
+        run: uv python install 3.11
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Agent dependencies from root lock
+        run: uv sync --locked --package agent
+      - name: Start Compose services
+        run: docker compose up -d
+      - name: Build shared package, generate Prisma Client, and deploy migrations
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/smoke_test?schema=public
+        run: |
+          pnpm build:shared
+          pnpm --filter @api/backend prisma:generate
+          pnpm --filter @api/backend exec prisma migrate deploy
+          pnpm --filter @api/backend exec prisma db seed
+      - name: Build API and Web applications
+        run: |
+          pnpm --filter @api/backend build
+          pnpm --filter @web/frontend build
+      - name: Run smoke and sanity orchestrator
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/tests/ci/node-network-guard.cjs
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/smoke_test?schema=public
+          REDIS_URL: redis://127.0.0.1:6379/0
+          DUFFEL_API_URL: http://127.0.0.1:4010
+          STRIPE_API_URL: http://127.0.0.1:4010
+          AGENT_SERVICE_URL: http://127.0.0.1:3002
+          NESTJS_API_URL: http://127.0.0.1:3001/api
+          API_URL: http://127.0.0.1:3001
+          SMOKE_MOCK_URL: http://127.0.0.1:4010
+          JWT_SECRET: ci-not-a-secret-jwt
+          AGENT_SERVICE_API_KEY: ci-not-a-secret-agent-key
+          CLAIM_TOKEN_SECRET: ci-not-a-secret-claim-key
+          STRIPE_SECRET_KEY: sk_test_ci_not_a_secret
+          STRIPE_WEBHOOK_SECRET: whsec_ci_not_a_secret
+          DUFFEL_ACCESS_TOKEN: duffel_test_ci_not_a_secret
+          FEATURE_FLAG_BOOKING_READINESS: 'true'
+          FEATURE_FLAG_CHAT_HANDOFF_ISSUE: 'true'
+          FEATURE_FLAG_CHAT_HANDOFF_ACCEPT: 'true'
+          TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.tiktoken_cache
+        run: node scripts/ci/run-smoke-sanity.mjs --mode=ci
+      - name: Collect Compose diagnostics
+        if: ${{ always() }}
+        run: docker compose ps
+      - name: Tear down Compose services
+        if: ${{ always() }}
+        run: docker compose down
+
+  e2e-chat-system:
+    needs: e2e-policy
+    if: needs.e2e-policy.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d test_db"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/test_db?schema=public
+      TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.tiktoken_cache
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Use LF checkout behavior
+        run: git config --global core.autocrlf input
+      - name: Checkout pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Set up pnpm 10.34.5
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 10.34.5
+      - name: Set up Node 20
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Set up uv 0.12.0 and Python 3.11
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: 0.12.0
+          python-version: '3.11'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install Python 3.11
+        run: uv python install 3.11
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Agent dependencies from root lock
+        run: uv sync --locked --package agent
+      - name: Prepare T093 database and shared contracts
+        run: |
+          pnpm build:shared
+          pnpm --filter @api/backend prisma:generate
+          pnpm --filter @api/backend exec prisma migrate deploy
+          pnpm --filter @api/backend exec tsx prisma/seed/airports.ts
+          uv run --package agent python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+      - name: Ensure Playwright can use the configured Chrome channel
+        run: google-chrome --version || pnpm --filter @web/frontend exec playwright install --with-deps chrome
+      - name: Verify persisted chat and exactly one consumed intent with local providers
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/tests/ci/node-network-guard.cjs
+          PYTHONPATH: ${{ github.workspace }}/tests/ci/python
+          UV_OFFLINE: '1'
+        run: pnpm --filter @web/frontend test:system
