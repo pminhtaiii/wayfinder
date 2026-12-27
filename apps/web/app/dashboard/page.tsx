@@ -34,7 +34,7 @@ export default async function DashboardPage(): Promise<JSX.Element> {
   let showProfileNavigation = isBookingReadinessEnabled();
   if (process.env.NODE_ENV === 'test' || process.env.CI === 'true') {
     try {
-      const mockScenario = cookies().get('mock-scenario')?.value;
+      const mockScenario = (await cookies()).get('mock-scenario')?.value;
       if (mockScenario === 'dashboard-readiness-disabled') {
         showProfileNavigation = false;
       } else if (mockScenario === 'dashboard-readiness-enabled') {

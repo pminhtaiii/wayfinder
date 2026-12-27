@@ -1,11 +1,12 @@
 import { LandingPrototype } from './LandingPrototype';
 
 type LandingPrototypePageProps = {
-  searchParams: { variant?: string };
+  searchParams: Promise<{ variant?: string }>;
 };
 
-export default function LandingPrototypePage({
-  searchParams,
-}: LandingPrototypePageProps): JSX.Element {
+export default async function LandingPrototypePage({
+  searchParams: query,
+}: LandingPrototypePageProps): Promise<JSX.Element> {
+  const searchParams = await query;
   return <LandingPrototype variant={searchParams.variant} />;
 }

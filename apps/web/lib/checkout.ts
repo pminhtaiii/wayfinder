@@ -42,22 +42,25 @@ export async function protectCheckoutRoute() {
   const session = await getServerSession(authOptions);
 
   if (!session) {
-    const cookieHeader = headers().get('cookie') ?? '';
+    const cookieHeader = (await headers()).get('cookie') ?? '';
     const hasSessionCookie =
       cookieHeader.includes('next-auth') || cookieHeader.includes('__Secure-next-auth');
 
     redirect(hasSessionCookie ? `/login?message=session_expired` : `/login`);
   }
 
-  const accessToken = (session as { accessToken?: string }).accessToken;
-  if (!accessToken) {
+  if (
+    !('accessToken' in session) ||
+    typeof session.accessToken !== 'string' ||
+    !session.accessToken
+  ) {
     redirect('/login');
   }
 
-  return {
-    session,
-    accessToken,
-  };
+  // Keep the route guard's own result safe to serialize as well as its session.
+  return Object.defineProperty({ session, accessToken: session.accessToken }, 'accessToken', {
+    enumerable: false,
+  });
 }
 
 export async function resolveHandoffToken(
@@ -75,7 +78,7 @@ export async function resolveHandoffToken(
   }
 
   const { cookies } = await import('next/headers');
-  const cookieStore = cookies();
+  const cookieStore = await cookies();
   const mockScenario = cookieStore.get('mock-scenario')?.value || null;
 
   if (
@@ -170,7 +173,7 @@ export async function fetchBookingIntent(
     throw new Error('NEXT_PUBLIC_API_URL is required but not configured.');
   }
 
-  const cookieHeader = headers().get('cookie') ?? '';
+  const cookieHeader = (await headers()).get('cookie') ?? '';
   const mockScenarioMatch = cookieHeader.match(/mock-scenario=([^;]+)/);
   const mockScenario = mockScenarioMatch ? mockScenarioMatch[1].trim() : null;
 
@@ -245,8 +248,8 @@ export async function fetchBookingIntent(
     const response = await fetch(`${apiUrl}/api/bookings/intents/${intentId}`, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
-        'x-trace-id': headers().get('x-trace-id') ?? '',
-        'x-correlation-id': headers().get('x-correlation-id') ?? '',
+        'x-trace-id': (await headers()).get('x-trace-id') ?? '',
+        'x-correlation-id': (await headers()).get('x-correlation-id') ?? '',
       },
       cache: 'no-store',
     });
@@ -283,7 +286,7 @@ export async function fetchAncillaryCatalog(
     throw new Error('NEXT_PUBLIC_API_URL is required but not configured.');
   }
 
-  const cookieHeader = headers().get('cookie') ?? '';
+  const cookieHeader = (await headers()).get('cookie') ?? '';
   const mockScenarioMatch = cookieHeader.match(/mock-scenario=([^;]+)/);
   const mockScenario = mockScenarioMatch ? mockScenarioMatch[1].trim() : null;
   if (

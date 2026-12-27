@@ -3,7 +3,7 @@
 > **Policy-Version**: `1.0.0`  
 > **Policy-Expires-At**: `2027-01-26T00:00:00.000Z`
 > **Policy Review Window**: 30 days  
-> **Target Milestone**: Next.js 15 migration milestone  
+> **Target Milestone**: Verify the Next.js 15 upgrade and retire superseded exceptions
 
 ## 1. Executive Summary & Policy Context
 
@@ -13,7 +13,11 @@ In accordance with **Feature 023 — Security Systems**, the repository enforces
 
 This register catalogs 102 unique GitHub Security Advisories (GHSAs) across transitive dependencies, including the verified local braces patch. It records the architectural justification for deferring major upstream upgrades, specifies compensating controls, and catalogs all ignored advisory identifiers configured in `package.json` (`pnpm.auditConfig.ignoreGhas`) and `pnpm-workspace.yaml` (`auditConfig.ignoreGhas`).
 
-## 2. Upstream Blocker Rationale (Next.js 14 -> 15 Deferral)
+## 2. Upgrade status
+
+PR #390 upgrades Next.js to 15.5.29, moves request-bound APIs to async access and updates schema validation to native Zod 4. The previous deferral rationale below is historical. The register contains approved IDs, not a count of vulnerabilities in the current lockfile. Reconcile the remaining IDs against the upgraded dependency graph during this review window.
+
+### Original deferral rationale
 
 - **Major Breaking Changes**: Upgrading to Next.js 15 requires extensive refactoring of synchronous route parameters (`params` and `searchParams` become Promises), fetch request caching defaults (`no-store` by default), Server Actions cookies mutations, and React 19 RC dependencies across `@web/frontend`.
 - **Handoff Decision & Scope Boundary**: Per engineering handoff guidelines, upgrading Next.js across the frontend application is isolated to a dedicated framework migration milestone. Introducing breaking framework changes during Security Pipeline Remediation would invalidate existing Playwright E2E suites and disrupt active chat handoff contracts.

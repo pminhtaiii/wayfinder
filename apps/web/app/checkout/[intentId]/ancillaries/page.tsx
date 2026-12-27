@@ -5,14 +5,14 @@ import Link from 'next/link';
 import styles from './ancillaries.module.css';
 
 type Props = {
-  params: {
+  params: Promise<{
     intentId: string;
-  };
+  }>;
 };
 
 export default async function AncillariesPage({ params }: Props) {
   const { accessToken } = await protectCheckoutRoute();
-  const { intentId } = params;
+  const { intentId } = await params;
 
   const { intent, errorStatus } = await fetchBookingIntent(intentId, accessToken);
 

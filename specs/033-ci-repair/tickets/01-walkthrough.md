@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] Both modes register a worker and verify the handoff.
-- [ ] Post-handoff drift still fails verification.
+- [x] Both modes register a worker and verify the handoff.
+- [x] Post-handoff drift still fails verification.
 
 ## Ownership and verification
 
