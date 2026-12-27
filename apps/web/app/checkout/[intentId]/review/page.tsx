@@ -3,14 +3,14 @@ import { Header } from '@/components/layout/Header';
 import Link from 'next/link';
 
 type Props = {
-  params: {
+  params: Promise<{
     intentId: string;
-  };
+  }>;
 };
 
 export default async function ReviewPage({ params }: Props) {
   const { accessToken } = await protectCheckoutRoute();
-  const { intentId } = params;
+  const { intentId } = await params;
 
   const { intent, errorStatus } = await fetchBookingIntent(intentId, accessToken);
 

@@ -59,7 +59,7 @@ test('the checker uses staged index bytes and allows exactly 20,000 bytes', asyn
 test('known generated outputs, lockfiles, and binary blobs are skipped without exempting contracts', async t => {
   const { root, git, check } = await repository(t);
   const tooLarge = Buffer.from('a'.repeat(20_001));
-  const skipped = ['nested/pnpm-lock.yaml', 'node_modules/vendor/file.ts', 'dist/bundle.js', 'coverage/report.txt', 'src/api.generated.ts', 'src/schema.g.ts'];
+  const skipped = ['nested/pnpm-lock.yaml', 'uv.lock', 'node_modules/vendor/file.ts', 'dist/bundle.js', 'coverage/report.txt', 'src/api.generated.ts', 'src/schema.g.ts'];
   for (const path of skipped) {
     const file = join(root, path);
     await mkdir(dirname(file), { recursive: true });
@@ -77,6 +77,36 @@ test('known generated outputs, lockfiles, and binary blobs are skipped without e
   assert.match(result.stderr, /src\/contracts\/authored\.ts/);
   for (const path of skipped) assert.doesNotMatch(result.stderr, new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(result.stderr, /binary\.dat/);
+});
+
+test('only existing Booking fixtures and advisories receive bounded maintenance headroom', async t => {
+  const { root, git, check, commit } = await repository(t);
+  const limits = [
+    ['apps/api/src/chat-handoff/chat-handoff.service.spec.ts', 57_000],
+    ['apps/api/test/flights-match-scoring.e2e-spec.ts', 44_000],
+    ['docs/security/dependency-advisories.md', 30_000],
+  ];
+  async function stage(delta) {
+    for (const [path, ceiling] of limits) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), 'x'.repeat(ceiling + delta));
+    }
+    git('add', '--', ...limits.map(([path]) => path));
+  }
+  await stage(-1);
+  const additions = check();
+  assert.equal(additions.status, 1);
+  for (const [path] of limits) assert.ok(additions.stderr.includes(path));
+  commit();
+  await stage(0);
+  assert.equal(check().status, 0);
+  await stage(1);
+  const result = check();
+  assert.equal(result.status, 1);
+  for (const [path, ceiling] of limits) {
+    assert.ok(result.stderr.includes(path));
+    assert.ok(result.stderr.includes('limit ' + ceiling.toLocaleString('en-US')));
+  }
 });
 
 test('top-level tests and specs are exempt by normalized path while implementation files remain checked', async t => {

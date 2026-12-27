@@ -18,9 +18,32 @@ permissions:
 jobs:
   chat-handoff:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d test_db"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s --health-timeout 5s --health-retries 5
     env:
-      PLAYWRIGHT_FRONTEND_ONLY: 'true'
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/test_db
+      FRONTEND_URL: http://127.0.0.1:3000
+      # The signed-in dashboard and profile fetches run on the Next server.
+      FLIGHT_SEARCH_FIXTURE_API_URL: http://127.0.0.1:3001
+      NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - name: Use LF checkout behavior
         run: git config --global core.autocrlf input
@@ -41,13 +64,20 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile
-      - name: Build shared package
-        run: pnpm build:shared
+      - name: Prepare the registration API and disposable test database
+        run: |
+          pnpm build:shared
+          pnpm --filter @api/backend prisma:generate
+          pnpm --filter @api/backend exec prisma migrate deploy
+          pnpm --filter @api/backend build
       - name: Ensure Playwright can use the configured Chrome channel
         run: google-chrome --version || pnpm --filter @web/frontend exec playwright install --with-deps chrome
       - name: Exercise chat readiness, streaming and checkout handoff in Chrome
-        run: |
-          pnpm --filter @web/frontend exec playwright test --config=tests/playwright.config.ts             tests/chat-booking-readiness.spec.ts tests/chat-direct-stream.spec.ts tests/chat-checkout-handoff.spec.ts
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/tests/ci/node-network-guard.cjs
+        run: >-
+          pnpm --filter @web/frontend exec playwright test --config=tests/playwright.config.ts
+          tests/chat-booking-readiness.spec.ts tests/chat-direct-stream.spec.ts tests/chat-checkout-handoff.spec.ts
 
   chat-admission:
     runs-on: ubuntu-latest

@@ -147,13 +147,21 @@ test('CLI computes the frontier after blockers finish and excludes started and d
   assert.deepEqual(result.readyFrontier, ['02']);
 });
 
-test('CLI selects tickets over a coexisting tasks.md and validates the real feature', async t => {
+test('CLI selects a six-ticket dependency chain over a coexisting tasks.md', async t => {
   const directory = await fixture(t);
   await writeFile(join(directory, 'tasks.md'), 'Malformed legacy ledger');
   assert.equal(validate(directory).exit, 0);
-  const result = validate(fileURLToPath(new URL('../../specs/010-sdd-skill-workflow', import.meta.url)));
+  const template = await readFile(join(directory, 'tickets/02-list-check-commands.md'), 'utf8');
+  for (const id of ['03', '04', '05', '06']) {
+    const previous = String(Number(id) - 1).padStart(2, '0');
+    const ticket = template.replace('# 02:', '# ' + id + ':').replace('**Blocked by:** 01', '**Blocked by:** ' + previous);
+    await writeFile(join(directory, 'tickets', id + '-list-check-commands.md'), ticket);
+  }
+  const result = validate(directory);
   assert.equal(result.exit, 0);
   assert.equal(result.tickets.length, 6);
+  assert.deepEqual(result.readyFrontier, ['01']);
+  assert.deepEqual(result.tickets.at(-1).blockers, ['05']);
 });
 
 test('missing tickets folder reports MISSING_TICKETS and an empty frontier', async t => {

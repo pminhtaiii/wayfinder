@@ -32,6 +32,21 @@ function headings(text) {
     .join('\n');
 }
 
+// Preserve the column count of each milestone table, including legacy progress records.
+function validateProgressTables(file, content) {
+  let width;
+  for (const [index, line] of content.split('\n').entries()) {
+    const row = line.trim();
+    if (!row.startsWith('|')) {
+      width = undefined;
+      continue;
+    }
+    const cells = row.slice(1).replace(/\|$/, '').split(/(?<!\\)\|/);
+    width ??= cells.length;
+    if (cells.length !== width || cells.some(cell => !cell.trim())) throw new Error(`${file}:${index + 1}: Expected ${width} nonempty cells`);
+  }
+}
+
 async function run(args) {
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) return console.log(usage);
   const options = {};
@@ -74,6 +89,7 @@ async function run(args) {
         content = content.slice(0, index) + edit.newText.replace(/\r\n/g, '\n') + content.slice(index + oldText.length);
       }
       if (headings(content) !== headings(source.replace(/\r\n/g, '\n'))) throw new Error(`Preserve existing headings: ${update.file}`);
+      if (/^context\/progress[-_]checker\.md$/.test(update.file)) validateProgressTables(update.file, content);
       content = content.replace(/\n/g, newline);
       if (content !== source) pending.push({ file: update.file, path, source, content });
     }

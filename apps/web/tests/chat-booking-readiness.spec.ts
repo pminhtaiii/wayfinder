@@ -478,7 +478,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
     await page.fill('input[name="email"]', email);
     await page.fill('input[name="password"]', 'Password123!');
     await page.click('button[type="submit"]');
-    await expect(page).toHaveURL(/.*127\.0\.0\.1:3000\/$/, { timeout: 30000 });
+    await expect(page).toHaveURL(`${WEB_ORIGIN}/dashboard`, { timeout: 30000 });
     await page.waitForLoadState('networkidle');
 
     const streamRequests: Array<{ message: string; sessionId?: string }> = [];
@@ -552,7 +552,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
 
     // 1. User starts on chat page with active session
     const activeSessionId = 'sess_flow_test_101';
-    await page.goto(`${WEB_ORIGIN}/?sessionId=${activeSessionId}`);
+    await page.goto(`${WEB_ORIGIN}/dashboard?sessionId=${activeSessionId}`);
 
     const chatInput = page.getByPlaceholder('Type a message...');
     await chatInput.fill('Book flight to SGN');
@@ -568,7 +568,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
 
     // 4. Browser navigates to /profile with validated returnTo
     await expect(page).toHaveURL(
-      new RegExp(`/profile\\?returnTo=%2F%3FsessionId%3D${activeSessionId}%26autoResume%3Dtrue`),
+      new RegExp(`/profile\\?returnTo=%2Fdashboard%3FsessionId%3D${activeSessionId}%26autoResume%3Dtrue`),
       { timeout: 15000 },
     );
     await expect(
@@ -580,7 +580,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
     await expect(backLink).toBeVisible();
     await expect(backLink).toHaveAttribute(
       'href',
-      `/?sessionId=${activeSessionId}&autoResume=true`,
+      `/dashboard?sessionId=${activeSessionId}&autoResume=true`,
     );
 
     // 6. User fills required profile fields on /profile
@@ -599,7 +599,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
     // 8. User returns back to chat via return link
     await page.getByRole('link', { name: /Return and continue booking/i }).click();
     await expect(page).toHaveURL(
-      new RegExp(`.*\\/\\?sessionId=${activeSessionId}&autoResume=true`),
+      `${WEB_ORIGIN}/dashboard?sessionId=${activeSessionId}&autoResume=true`,
       { timeout: 15000 },
     );
 

@@ -61,6 +61,20 @@ test('invalid links roll back every file written by the run', async t => {
   assert.equal(await readFile(progressPath, 'utf8'), progress);
 });
 
+test('Booking milestone rows preserve their three columns and allow escaped pipes', async t => {
+  const f = await fixture(t);
+  const file = 'context/progress-checker.md';
+  const source = '| Scope | Recorded state | Evidence |\n| --- | --- | --- |\n| 030 | Pending | Local tests |\n';
+  await writeFile(join(f.root, file), source);
+  const edit = { oldText: 'Local tests', newText: 'API | Web' };
+  f.updates.push({ file, sha256: hash(source), edits: [edit] });
+  await f.save();
+  assert.match(f.run().stderr, /progress-checker.md:3: Expected 3 nonempty cells/);
+  edit.newText = 'API \\| Web';
+  await f.save();
+  assert.equal(f.run().status, 0);
+});
+
 test('invalid progress format rolls back the entire context update batch', async t => {
   const f = await fixture(t);
   const path = join(f.root, 'context/progress_checker.md');

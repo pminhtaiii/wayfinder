@@ -53,10 +53,11 @@ function ProfileLoadError({ message }: { message: string }): JSX.Element {
 }
 
 export default async function ProfilePage({
-  searchParams,
+  searchParams: query,
 }: {
-  searchParams?: { returnTo?: string; [key: string]: string | undefined };
+  searchParams?: Promise<{ returnTo?: string; [key: string]: string | undefined }>;
 }): Promise<JSX.Element> {
+  const searchParams = await query;
   if (!isBookingReadinessEnabled()) {
     return <ProfileDisabledFallback />;
   }
@@ -77,7 +78,7 @@ export default async function ProfilePage({
   const session = await getServerSession(authOptions);
 
   if (!session) {
-    const cookieHeader = headers().get('cookie') ?? '';
+    const cookieHeader = (await headers()).get('cookie') ?? '';
     const hasSessionCookie =
       cookieHeader.includes('next-auth') || cookieHeader.includes('__Secure-next-auth');
     redirect(hasSessionCookie ? '/login?message=session_expired' : '/login');

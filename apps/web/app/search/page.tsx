@@ -5,10 +5,11 @@ import { fetchProfileCabinPreference } from '@/lib/profile';
 import { getInitialValues, isCabinClass, type SearchPageSearchParams } from '@/lib/search-prefill';
 
 type SearchPageProps = {
-  searchParams: SearchPageSearchParams;
+  searchParams: Promise<SearchPageSearchParams>;
 };
 
-export default async function SearchPage({ searchParams }: SearchPageProps): Promise<JSX.Element> {
+export default async function SearchPage({ searchParams: query }: SearchPageProps): Promise<JSX.Element> {
+  const searchParams = await query;
   await protectCheckoutRoute();
   let preferredCabin: string | null = null;
   try {

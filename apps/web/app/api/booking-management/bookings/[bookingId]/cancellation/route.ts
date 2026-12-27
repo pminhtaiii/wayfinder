@@ -6,15 +6,15 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(
   _request: Request,
-  { params }: { params: { bookingId: string } },
+  { params }: { params: Promise<{ bookingId: string }> },
 ): Promise<NextResponse> {
-  const outcome = await getCancellationStatus(params.bookingId);
+  const outcome = await getCancellationStatus((await params).bookingId);
   return mapOutcomeToResponse(outcome);
 }
 
 export async function POST(
   request: Request,
-  { params }: { params: { bookingId: string } },
+  { params }: { params: Promise<{ bookingId: string }> },
 ): Promise<NextResponse> {
   let quoteId = '';
   try {
@@ -27,6 +27,6 @@ export async function POST(
     // Empty / invalid body
   }
 
-  const outcome = await cancelBooking(params.bookingId, quoteId);
+  const outcome = await cancelBooking((await params).bookingId, quoteId);
   return mapOutcomeToResponse(outcome);
 }

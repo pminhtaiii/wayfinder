@@ -1,17 +1,23 @@
 # Dependency Security Advisories & Upstream Deferral Register
 
 > **Policy-Version**: `1.0.0`  
-> **Policy-Expires-At**: `2026-11-15T00:00:00.000Z`  
+> **Policy-Expires-At**: `2027-01-26T00:00:00.000Z`
 > **Policy Review Window**: 30 days  
-> **Target Milestone**: Next.js 15 migration milestone  
+> **Target Milestone**: Verify the Next.js 15 upgrade and retire superseded exceptions
 
 ## 1. Executive Summary & Policy Context
+
+On 2026-12-27 the repository owner authorized a 30-day renewal for the existing register only. This renewal adds no advisory IDs. New findings remain subject to the supply-chain gate.
 
 In accordance with **Feature 023 — Security Systems**, the repository enforces zero critical/high/moderate security vulnerabilities in automated supply-chain pipelines (`pnpm audit`, `pip-audit`, and `gitleaks`).
 
 This register catalogs 102 unique GitHub Security Advisories (GHSAs) across transitive dependencies, including the verified local braces patch. It records the architectural justification for deferring major upstream upgrades, specifies compensating controls, and catalogs all ignored advisory identifiers configured in `package.json` (`pnpm.auditConfig.ignoreGhas`) and `pnpm-workspace.yaml` (`auditConfig.ignoreGhas`).
 
-## 2. Upstream Blocker Rationale (Next.js 14 -> 15 Deferral)
+## 2. Upgrade status
+
+PR #390 upgrades Next.js to 15.5.29, moves request-bound APIs to async access and updates schema validation to native Zod 4. The previous deferral rationale below is historical. The register contains approved IDs, not a count of vulnerabilities in the current lockfile. Reconcile the remaining IDs against the upgraded dependency graph during this review window.
+
+### Original deferral rationale
 
 - **Major Breaking Changes**: Upgrading to Next.js 15 requires extensive refactoring of synchronous route parameters (`params` and `searchParams` become Promises), fetch request caching defaults (`no-store` by default), Server Actions cookies mutations, and React 19 RC dependencies across `@web/frontend`.
 - **Handoff Decision & Scope Boundary**: Per engineering handoff guidelines, upgrading Next.js across the frontend application is isolated to a dedicated framework migration milestone. Introducing breaking framework changes during Security Pipeline Remediation would invalidate existing Playwright E2E suites and disrupt active chat handoff contracts.
@@ -148,7 +154,7 @@ User-directed CI remediation on 2026-10-03 backports the source guards from [ups
 
 Reviewed patch SHA-256 and pnpm 10.34.5 lock patch hash: `795ff4ec62054830af82791060bccad7e6b551a7399488cbbd5dcb6017931861`. Patch path: `scripts/patches/braces@3.0.3.patch`. CI jobs use the same pnpm version so frozen installation and security scanning agree on the lock format.
 
-The audit registry still reports the published package version as affected. This single advisory is acknowledged through the existing exception mechanism only when the scanner verifies the reviewed patch digest and pnpm registration. Frozen installation and behavioral regressions run before the strict CI scan. Missing, altered, or unregistered patches fail closed; other findings retain their existing treatment. The exception expires with the current policy on **2026-11-15T00:00:00.000Z**. Replace the local patch with an upstream fixed release and remove this exception when one is published and compatibility checks pass.
+The audit registry still reports the published package version as affected. This single advisory is acknowledged through the existing exception mechanism only when the scanner verifies the reviewed patch digest and pnpm registration. Frozen installation and behavioral regressions run before the strict CI scan. Missing, altered, or unregistered patches fail closed. The exception expires with the policy above. Replace the local patch with an upstream fixed release and remove this exception when one is published and compatibility checks pass.
 
 ## 5. Review Cadence & Sunsetting Policy
 

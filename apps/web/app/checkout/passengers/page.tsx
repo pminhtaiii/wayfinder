@@ -36,20 +36,21 @@ interface PassengerPageFlightDetail {
 }
 
 type Props = {
-  searchParams: {
+  searchParams: Promise<{
     offerId?: string;
     returnTo?: string;
     [key: string]: string | undefined;
-  };
+  }>;
 };
 
-export default async function PassengersPage({ searchParams }: Props) {
+export default async function PassengersPage({ searchParams: query }: Props) {
+  const searchParams = await query;
   const { accessToken } = await protectCheckoutRoute();
   const offerId = searchParams.offerId;
   const safeReturnTarget = searchParams.returnTo
     ? getSafeReturnTarget(searchParams.returnTo)
     : null;
-  const cookieStore = cookies();
+  const cookieStore = await cookies();
   const handoffCookie = cookieStore.get('chat_handoff_token');
 
   const mockScenario = cookieStore.get('mock-scenario')?.value || null;

@@ -260,6 +260,7 @@ jobs:
           pnpm build:shared
           pnpm --filter @api/backend prisma:generate
           pnpm --filter @api/backend exec prisma migrate deploy
+          pnpm --filter @api/backend exec tsx prisma/seed/airports.ts
           uv run --package agent python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
       - name: Ensure Playwright can use the configured Chrome channel
         run: google-chrome --version || pnpm --filter @web/frontend exec playwright install --with-deps chrome

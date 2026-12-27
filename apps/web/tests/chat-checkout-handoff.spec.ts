@@ -11,7 +11,7 @@ async function loginAsNewUser(page: Page): Promise<void> {
   await page.fill('input[name="email"]', `test${unique}@example.com`);
   await page.fill('input[name="password"]', 'Password123!');
   await page.click('button[type="submit"]');
-  await expect(page).toHaveURL(/.*127\.0\.0\.1:3000\/$/, { timeout: 15000 });
+  await expect(page).toHaveURL(`${WEB_ORIGIN}/dashboard`, { timeout: 15000 });
   await page.waitForLoadState('networkidle');
   await expect
     .poll(async () => {

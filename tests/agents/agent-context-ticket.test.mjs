@@ -85,17 +85,17 @@ test('adapted skill exposes the repository execution contract and upstream pin',
     'upstream-commit: 3e16bfae',
     'validateTicketLedger',
     'agent-context.mjs assignment --ticket',
-    'merger-brief.mjs',
+    'agent-context.mjs snapshot',
     'workspace.md',
     'tdd',
-    'code-review',
-    'publish --mode push-only',
-    'paired-publication.md',
-    'update-context.mjs',
+    'task-verification.md',
+    'active-task.mjs finish',
+    'Update relevant context',
+    'separate actions that require a user request',
   ]) {
     assert.ok(skill.includes(phrase), `Missing ${phrase}`);
   }
   const legacy = await readFile(join(root, '.agents/skills/build-spec/SKILL.md'), 'utf8');
-  assert.match(legacy, /Legacy.*001.009/);
+  assert.match(legacy, /Legacy.*001[–-]030/);
   assert.match(legacy, /\/implement-spec/);
 });

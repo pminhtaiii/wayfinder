@@ -25,6 +25,7 @@ export function workflowSummary(record) {
   return summary;
 }
 
+const maxRepairs = 3;
 const query = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
   number url title body state isDraft headRefName headRefOid baseRefName mergeable mergeStateStatus
   reviews(last:100){pageInfo{hasPreviousPage}}

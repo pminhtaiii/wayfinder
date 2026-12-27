@@ -6,8 +6,8 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(
   _request: Request,
-  { params }: { params: { bookingId: string } },
+  { params }: { params: Promise<{ bookingId: string }> },
 ): Promise<NextResponse> {
-  const outcome = await getCancellationQuote(params.bookingId);
+  const outcome = await getCancellationQuote((await params).bookingId);
   return mapOutcomeToResponse(outcome);
 }
