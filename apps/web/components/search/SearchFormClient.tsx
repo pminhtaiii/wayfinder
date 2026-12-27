@@ -1,7 +1,6 @@
 'use client';
 
 import React, { type FormEvent, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import type {
   FlightSearchMeta,
   FlightSearchOfferView,
@@ -24,15 +23,6 @@ export type SearchFormClientProps = {
   onBookFlightCapture?: (fn: (offerId: string) => Promise<void>) => void;
   onSubmitCapture?: (fn: (event?: FormEvent<HTMLFormElement>) => Promise<void>) => void;
 };
-
-function useSafeRouter(): { push: (url: string) => void } | null {
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    return useRouter();
-  } catch {
-    return null;
-  }
-}
 
 export function SearchFormClient({
   initialValues,
@@ -72,7 +62,6 @@ export function SearchFormClient({
     initialBookingOfferId ?? null,
   );
   const bookingOfferIdRef = useRef<string | null>(initialBookingOfferId ?? null);
-  const router = useSafeRouter();
 
   const isBooking = bookingOfferId !== null;
   const isFormDisabled = loading || isBooking;
@@ -153,9 +142,9 @@ export function SearchFormClient({
         try {
           if (onNavigate) {
             onNavigate(outcome.checkoutPath);
-          } else if (router) {
-            router.push(outcome.checkoutPath);
           } else if (typeof window !== 'undefined') {
+            // Let the browser follow the checkout redirect once, without an
+            // App Router flight request also loading the passenger page.
             window.location.href = outcome.checkoutPath;
           }
           navigating = true;

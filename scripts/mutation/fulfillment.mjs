@@ -43,7 +43,8 @@ for (const path of [
 ]) {
   cpSync(join(root, path), join(run, path), { recursive: true });
 }
-for (const path of ['apps/api/node_modules', 'packages/shared/node_modules']) {
+// pnpm's package links can point back to the workspace-level virtual store.
+for (const path of ['node_modules', 'apps/api/node_modules', 'packages/shared/node_modules']) {
   symlinkSync(join(root, path), join(run, path), 'junction');
 }
 const folder = 'apps/api/src/payment-fulfillment';

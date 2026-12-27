@@ -49,7 +49,11 @@ export async function protectCheckoutRoute() {
     redirect(hasSessionCookie ? `/login?message=session_expired` : `/login`);
   }
 
-  if (!('accessToken' in session) || typeof session.accessToken !== 'string' || !session.accessToken) {
+  if (
+    !('accessToken' in session) ||
+    typeof session.accessToken !== 'string' ||
+    !session.accessToken
+  ) {
     redirect('/login');
   }
 
