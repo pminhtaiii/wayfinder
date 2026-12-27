@@ -825,6 +825,8 @@ test('ci-status processes security aggregates correctly', () => {
   assertContains(summary, /SECURITY_REPORT_DIRECTORY:\s*artifacts\/security/, 'must pass SECURITY_REPORT_DIRECTORY');
 
   assertContains(summary, /actions\/download-artifact@[a-f0-9]{40}/, 'must download artifact');
-  assertContains(summary, /^        if:\s+always\(\)\s*$/m, 'must download always');
+  assertContains(summary, /Download SAST artifact\s+if: always\(\)/, 'retain the SAST download');
+  assertContains(summary, /Download Supply Chain artifact\s+if: always\(\) && needs\.security-supply-chain\.result == 'success'/, 'download only after a successful producer');
+  assertContains(summary, /needs\.security-supply-chain\.result == 'failure'\s+run: echo "::error::security-supply-chain failed/, 'surface the failed producer');
   assertContains(summary, /^        continue-on-error:\s+true\s*$/m, 'download must continue on error');
 });

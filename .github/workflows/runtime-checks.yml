@@ -745,8 +745,11 @@ jobs:
         with:
           name: security-sast-results
           path: artifacts/security
+      - name: Explain missing supply chain evidence
+        if: always() && needs.security-supply-chain.result == 'failure'
+        run: echo "::error::security-supply-chain failed. Inspect the producer job for the first failing step."
       - name: Download Supply Chain artifact
-        if: always()
+        if: always() && needs.security-supply-chain.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@cc203385981b70ca67e1cc392babf9cc229d5806 # v4.1.9
         with:

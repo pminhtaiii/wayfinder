@@ -137,10 +137,11 @@ describe('Agent Gateway Polish (E2E)', () => {
   });
 
   describe('GET /flights/search Cache & Rate Limiting & Error Polish', () => {
+    const departureDate = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
     const query = {
       origin: 'HAN',
       destination: 'NRT',
-      date: '2026-12-20',
+      date: departureDate,
       adults: '2',
     };
 
@@ -149,7 +150,7 @@ describe('Agent Gateway Polish (E2E)', () => {
       const normalizedQuery = {
         origin: 'HAN',
         destination: 'NRT',
-        departureDate: '2026-12-20',
+        departureDate,
         returnDate: null,
         adults: 2,
         children: 0,
@@ -175,8 +176,8 @@ describe('Agent Gateway Polish (E2E)', () => {
               segments: [
                 {
                   duration: 'PT5H30M',
-                  departing_at: '2026-12-20T08:30:00',
-                  arriving_at: '2026-12-20T15:00:00',
+                  departing_at: `${departureDate}T08:30:00`,
+                  arriving_at: `${departureDate}T15:00:00`,
                   origin: { iata_code: 'HAN' },
                   destination: { iata_code: 'NRT' },
                   operating_carrier: { iata_code: carrier.code, name: carrier.name },
@@ -219,8 +220,8 @@ describe('Agent Gateway Polish (E2E)', () => {
         flightNumber: 'VN310',
         departureAirport: 'HAN',
         arrivalAirport: 'NRT',
-        departureTime: '2026-12-20T08:30:00',
-        arrivalTime: '2026-12-20T15:00:00',
+        departureTime: `${departureDate}T08:30:00`,
+        arrivalTime: `${departureDate}T15:00:00`,
         duration: 330,
         stops: 0,
         price: 904,

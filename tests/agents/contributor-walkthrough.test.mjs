@@ -17,6 +17,7 @@ for (const mode of ['maintenance', 'ticket']) {
   test(mode + ' reaches a verified local worker handoff with no Git remote', async t => {
     const current = await fixture(t);
     const checkout = current.root;
+    await cp(join(root, 'context/active_task.md'), join(checkout, 'context/active_task.md'));
     const source = 'docs/spec.md';
     const ticket = 'specs/sample/tickets/01-save-check-command.md';
     const declared = [source];

@@ -1,11 +1,13 @@
 # Dependency Security Advisories & Upstream Deferral Register
 
 > **Policy-Version**: `1.0.0`  
-> **Policy-Expires-At**: `2026-10-12T00:00:00.000Z`  
+> **Policy-Expires-At**: `2027-01-26T00:00:00.000Z`
 > **Policy Review Window**: 30 days  
 > **Target Milestone**: Next.js 15 migration milestone  
 
 ## 1. Executive Summary & Policy Context
+
+On 2026-12-27 the repository owner authorized a 30-day renewal for the existing register only. This renewal adds no advisory IDs. New findings remain subject to the supply-chain gate.
 
 In accordance with **Feature 023 — Security Systems**, the repository enforces zero critical/high/moderate security vulnerabilities in automated supply-chain pipelines (`pnpm audit`, `pip-audit`, and `gitleaks`).
 
@@ -148,7 +150,7 @@ User-directed CI remediation on 2026-10-03 backports the source guards from [ups
 
 Reviewed patch SHA-256 and pnpm 10.34.5 lock patch hash: `795ff4ec62054830af82791060bccad7e6b551a7399488cbbd5dcb6017931861`. Patch path: `patches/braces@3.0.3.patch`. CI jobs use the same pnpm version so frozen installation and security scanning agree on the lock format.
 
-The audit registry still reports the published package version as affected. This single advisory is acknowledged through the existing exception mechanism only when the scanner verifies the reviewed patch digest and pnpm registration. Frozen installation and behavioral regressions run before the strict CI scan. Missing, altered, or unregistered patches fail closed; other findings retain their existing treatment. The exception expires with the current policy on **2026-10-12T00:00:00.000Z**. Replace the local patch with an upstream fixed release and remove this exception when one is published and compatibility checks pass.
+The audit registry still reports the published package version as affected. This single advisory is acknowledged through the existing exception mechanism only when the scanner verifies the reviewed patch digest and pnpm registration. Frozen installation and behavioral regressions run before the strict CI scan. Missing, altered, or unregistered patches fail closed. The exception expires with the policy above. Replace the local patch with an upstream fixed release and remove this exception when one is published and compatibility checks pass.
 
 ## 5. Review Cadence & Sunsetting Policy
 
