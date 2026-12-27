@@ -21,9 +21,13 @@ export function assess({ head, pr, checks, convention, publicationMode, studio =
     .map(({ id, isOutdated, comments }) => ({ id, isOutdated, comments: { nodes: (comments?.nodes ?? []).map(({ url }) => ({ url })) } }));
   if (pr.mergeable === 'CONFLICTING' || pr.mergeStateStatus === 'BEHIND') return { ...result, status: 'BLOCKED', reason: 'Update the feature branch against main and rerun verification.' };
   const active = createPolicyState(ACTIVE_POLICY_ID).policy;
-  // Skipped local suites need remote regression evidence, in addition to the branch-policy checks.
-  const policy = publicationMode === 'push-only' ? { ...active, required: [...active.required, 'build', 'contributor-tooling-tests', 'runtime-tests'] } : active;
+  // ci-status aggregates path-dependent runtime jobs, including the web build.
+  const policy = publicationMode === 'push-only' ? { ...active, required: [...active.required, 'contributor-tooling-tests', 'ci-status'] } : active;
   const latest = selectLatest({ policy, head, checks }).map(({ check }) => check);
+  if (publicationMode !== 'push-only') {
+    const [runtime] = selectLatest({ policy: { required: ['ci-status'] }, head, checks });
+    if (runtime.check) latest.push(runtime.check);
+  }
   // Commit-level checks include manual and unrelated PR runs. Only consume scoped Studio results.
   latest.push(...studio);
   result.failedChecks = latest

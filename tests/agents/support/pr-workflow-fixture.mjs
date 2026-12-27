@@ -31,7 +31,7 @@ export function evidence({ includeRegressions = false } = {}) {
       reviews: { pageInfo: { hasPreviousPage: false }, nodes: [{ author: { login: 'example-reviewer', __typename: 'Bot' }, state: 'APPROVED', commit: { oid: HEAD } }] },
       reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] },
     },
-    checks: (includeRegressions ? [...requiredChecks, 'build', 'contributor-tooling-tests', 'runtime-tests'] : requiredChecks).map((name, id) => ({
+    checks: (includeRegressions ? [...requiredChecks, 'contributor-tooling-tests', 'ci-status'] : requiredChecks).map((name, id) => ({
       id,
       name,
       head_sha: HEAD,

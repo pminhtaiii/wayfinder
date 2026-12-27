@@ -36,14 +36,23 @@ test('observed Booking E2E checks surface current failures for repair without bl
   }
 });
 
+test('full publication respects an observed current-head runtime aggregate', () => {
+  const e = evidence();
+  e.publicationMode = 'full';
+  const aggregate = { ...e.checks[0], id: 100, name: 'ci-status', conclusion: 'failure' };
+  e.checks.push(aggregate);
+  assert.equal(assess(e).status, 'NEEDS_FIX');
+  e.checks.push({ ...aggregate, id: 101, status: 'in_progress', conclusion: null });
+  assert.equal(assess(e).status, 'WAITING_CI');
+  e.checks.push({ ...aggregate, id: 102, conclusion: 'success' });
+  assert.equal(assess(e).status, 'READY_FOR_HUMAN');
+});
+
 test('push-only readiness waits for exact-head regressions and exposes failures for repair', () => {
-  for (const name of ['build', 'contributor-tooling-tests', 'runtime-tests']) {
-    const e = evidence();
+  for (const name of ['contributor-tooling-tests', 'ci-status']) {
+    const e = evidence({ includeRegressions: true });
     e.publicationMode = 'push-only';
     e.checks = e.checks.filter(check => check.name !== name);
-    for (const regression of ['build', 'contributor-tooling-tests', 'runtime-tests'].filter(check => check !== name)) {
-      if (!e.checks.some(check => check.name === regression)) e.checks.push({ ...e.checks[0], id: e.checks.length + 10, name: regression });
-    }
     assert.equal(assess(e).status, 'WAITING_CI', `missing ${name}`);
     const check = { ...e.checks[0], id: 100, name, head_sha: 'b'.repeat(40) };
     e.checks.push(check);
@@ -240,7 +249,7 @@ test('push-only CLI blocks completion and allows repair for a failed regression 
   saved.appLink = { url: saved.url, repository: 'example/project', number: saved.pr };
   await writeFile(path, JSON.stringify(saved));
   assert.deepEqual(f.e.pr.reviewThreads.nodes, []);
-  for (const name of ['build', 'contributor-tooling-tests', 'runtime-tests']) {
+  for (const name of ['contributor-tooling-tests', 'ci-status']) {
     const check = f.e.checks.find(check => check.name === name);
     check.status = 'in_progress';
     await assert.rejects(f.run('complete'), /Completion blocked: WAITING_CI/);
@@ -250,7 +259,7 @@ test('push-only CLI blocks completion and allows repair for a failed regression 
     assert.ok((await f.run('status')).observation.failedChecks.some(check => check.name === name));
     check.conclusion = 'success';
   }
-  f.e.checks.find(check => check.name === 'runtime-tests').conclusion = 'failure';
+  f.e.checks.find(check => check.name === 'ci-status').conclusion = 'failure';
   const repair = await f.run('repair', '--reason', 'Runtime regression failed.');
   assert.equal(repair.status, 'REPAIR_RESERVED');
   assert.equal(repair.repairRounds.length, 1);
