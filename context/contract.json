@@ -1,0 +1,55 @@
+{
+  "requiredDocuments": [
+    "AGENTS.md",
+    "context/README.md",
+    "context/active-feature.md",
+    "context/active_task.md",
+    "context/architecture.md",
+    "context/code-standards.md",
+    "context/library-docs.md",
+    "context/planning.md",
+    "context/progress-checker.md",
+    "context/project-overview.md",
+    "context/testing.md",
+    "context/workflow.md"
+  ],
+  "requiredSkillStages": [
+    {
+      "skill": "verify-task",
+      "stage": "Task briefs and handoffs",
+      "path": ".agents/skills/verify-task/SKILL.md"
+    },
+    {
+      "skill": "implement-spec",
+      "stage": "Implementation and convergence",
+      "path": ".agents/skills/implement-spec/SKILL.md"
+    },
+    {
+      "skill": "build-spec",
+      "stage": "Implementation and convergence",
+      "path": ".agents/skills/build-spec/SKILL.md"
+    },
+    {
+      "skill": "tdd",
+      "stage": "Implementation and convergence",
+      "path": ".agents/skills/tdd/SKILL.md"
+    },
+    {
+      "skill": "speckit-converge",
+      "stage": "Implementation and convergence",
+      "path": ".agents/skills/speckit-converge/SKILL.md"
+    },
+    {
+      "skill": "code-review",
+      "stage": "Optional review and publication",
+      "path": ".agents/skills/code-review/SKILL.md"
+    },
+    {
+      "skill": "pr-feedback-loop",
+      "stage": "Optional review and publication",
+      "path": ".agents/skills/pr-feedback-loop/SKILL.md"
+    }
+  ],
+  "facts": {},
+  "authorizationReferences": []
+}

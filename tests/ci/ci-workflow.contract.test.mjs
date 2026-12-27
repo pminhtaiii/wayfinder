@@ -9,7 +9,7 @@ import { evaluateCiStatus, SERVICE_CHAINS } from '../../scripts/ci/evaluate-ci-s
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const evaluatorPath = resolve(root, 'scripts/ci/evaluate-ci-status.mjs');
-const workflowPath = resolve(root, '.github/workflows/ci.yml');
+const workflowPath = resolve(root, '.github/workflows/runtime-checks.yml');
 const services = SERVICE_CHAINS;
 const jobIds = ['detect-changes', ...Object.values(services).flat()];
 const smokeAndSanityJob = 'smoke-and-sanity';
@@ -36,7 +36,7 @@ function validResults(changes = {}) {
 }
 
 function workflow() {
-  assert.ok(existsSync(workflowPath), 'expected .github/workflows/ci.yml to exist');
+  assert.ok(existsSync(workflowPath), 'expected .github/workflows/runtime-checks.yml to exist');
   return readFileSync(workflowPath, 'utf8');
 }
 
@@ -283,12 +283,20 @@ test('evaluator CLI prints usage for --help without parsing it as JSON', () => {
   assert.equal(help.stderr, '');
 });
 
+test('contributor checks target main while metadata observes retargeting to any base', () => {
+  const workflows = resolve(root, '.github/workflows');
+  const contributor = readFileSync(resolve(workflows, 'contributor-checks.yml'), 'utf8');
+  assert.match(contributor, /^on:\s+push:\s+branches: \[main\]\s+pull_request:\s+branches: \[main\]\s+workflow_dispatch:\s*$/m);
+  const metadata = readFileSync(resolve(workflows, 'pr-metadata.yml'), 'utf8');
+  assert.match(metadata, /^on:\s+pull_request:\s+types: \[opened, reopened, synchronize, edited, ready_for_review, converted_to_draft\]\s+concurrency:/m);
+});
+
 test('workflow envelope uses the stable event, permissions, concurrency, and timeouts', () => {
   const source = workflow();
   assertContains(
     source,
-    /^on:\s*\n\s+pull_request:\s*\n\s+branches:\s*(?:\[development\]|\n\s+- development)\s*\n\s+schedule:\s*\n\s+- cron:\s*['"][^'"]+['"]\s*$/m,
-    'workflow must target development pull requests and periodic scans',
+    /^on:\s+push:\s+branches: \[main\]\s+pull_request:\s+branches: \[main\]\s+schedule:\s+- cron:\s*['"][^'"]+['"]\s*$/m,
+    'workflow must target main pushes, main pull requests and periodic scans',
   );
   assertContains(
     source,

@@ -1,5 +1,5 @@
-.agents/
-.specify/
+.agents/*
+!.agents/skills/
 node_modules/
 dist/
 .next/
@@ -25,6 +25,10 @@ __pycache__/
 .DS_Store
 Thumbs.db
 .scratch/
+.agent-work/
+.claude/skills
+.claude/worktrees/
+.claude/settings.local.json
 *.tmp
 *.swp
 .vscode/

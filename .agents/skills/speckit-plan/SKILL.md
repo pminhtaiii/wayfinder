@@ -1,11 +1,16 @@
 ---
 name: "speckit-plan"
-description: "Execute the implementation planning workflow using the plan template to generate design artifacts."
+description: "Legacy for features 001-030 only. Execute the implementation planning workflow using the plan template to generate design artifacts."
 compatibility: "Requires spec-kit project structure with .specify/ directory"
 metadata:
   author: "github-spec-kit"
   source: "templates/commands/plan.md"
 ---
+
+## Legacy scope
+
+Use this skill only for existing features 001–030. For new work, use [to-spec](../to-spec/SKILL.md) and [to-tickets](../to-tickets/SKILL.md) under the [planning workflow](../../../context/planning.md).
+
 
 
 ## User Input

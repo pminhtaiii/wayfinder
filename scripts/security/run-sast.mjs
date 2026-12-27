@@ -159,7 +159,7 @@ export function resolveTargetFiles(options = {}) {
     const errors = [];
     if (diffOutput === undefined) {
       const execFn = options.execFn || spawnSync;
-      const base = options.diffBase || 'origin/development...HEAD';
+      const base = options.diffBase || 'origin/main...HEAD';
       let res;
       let gitSuccess = false;
       try {
@@ -172,24 +172,8 @@ export function resolveTargetFiles(options = {}) {
           gitSuccess = true;
           diffOutput = res.stdout || '';
         }
-      } catch {
-        // Fall back to HEAD
-      }
-
-      if (!gitSuccess) {
-        try {
-          res = execFn('git', ['diff', '--name-only', '--diff-filter=ACMRTUXB', 'HEAD'], {
-            cwd: rootDir,
-            encoding: 'utf8',
-            maxBuffer: 16 * 1024 * 1024,
-          });
-          if (res && res.status === 0 && !res.error) {
-            gitSuccess = true;
-            diffOutput = res.stdout || '';
-          }
-        } catch (err) {
-          res = { error: err };
-        }
+      } catch (err) {
+        res = { error: err };
       }
 
       if (!gitSuccess) {
@@ -1496,6 +1480,7 @@ export function runSastScan(options = {}) {
     rootDir,
     mode,
     workspaces: options.workspaces,
+    diffBase: options.diffBase,
     gitDiffOutput: options.gitDiffOutput,
     execFn,
   });
