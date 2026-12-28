@@ -6,6 +6,7 @@ Pick one starting point and follow links as needed.
 | --- | --- |
 | Understand user journeys | [Product](project-overview.md) |
 | Trace a request across services | [Architecture](architecture.md) |
+| Trace payment recovery, chat cleanup or scanner decisions | [Payment compensation](../apps/api/src/payment-fulfillment/confirmation/compensation.ts), [turn lifetime](../apps/agent/src/agent/chat_turn/turn_lifetime.py) or [finding policy](../scripts/security/sast/policy.mjs) |
 | Resume an authorized feature | [Current checkpoint](active-feature.md) or [milestones](progress-checker.md) |
 | Resume contributor work | [Input readiness](workflow.md#input-readiness) and [shared assignments](active_task.md) |
 | Prepare several tickets | [Local campaigns](workflow.md#local-campaigns) |
