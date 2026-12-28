@@ -41,11 +41,6 @@ export function PassengerFormClient({
   // Controlled fields can lose edits made before hydration attaches their handlers.
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
-  const [revisedFare, setRevisedFare] = useState<{
-    intentId: string;
-    amount: number;
-    currency: string;
-  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
 
@@ -253,7 +248,9 @@ export function PassengerFormClient({
         if (typeof confirmedPrice !== 'number' || !Number.isFinite(confirmedPrice) || !currency) {
           throw new Error('The new fare could not be verified. Please search again.');
         }
-        setRevisedFare({ intentId, amount: confirmedPrice, currency });
+        // The POST has consumed the handoff. Reload must read the owned intent,
+        // never submit passenger details again or require the old cookie.
+        window.location.replace(`/checkout/${encodeURIComponent(intentId)}/fare`);
         return;
       }
 
@@ -264,37 +261,9 @@ export function PassengerFormClient({
           ? submissionError.message
           : 'We could not continue this booking.',
       );
-    } finally {
       setLoading(false);
     }
   };
-
-  if (revisedFare) {
-    return (
-      <section className="card space-y-4">
-        <h2 className="text-xl font-semibold">Your fare has changed</h2>
-        <p role="alert">
-          The new total is{' '}
-          <strong>
-            {revisedFare.amount} {revisedFare.currency}
-          </strong>
-          . Accept this fare to continue or search for another flight.
-        </p>
-        <div className="flex flex-wrap gap-4">
-          <button
-            type="button"
-            className="btn-primary px-8 py-3"
-            onClick={() => router.push(`/checkout/${revisedFare.intentId}/ancillaries`)}
-          >
-            Accept new fare
-          </button>
-          <button type="button" onClick={() => router.push('/search')}>
-            Search again
-          </button>
-        </div>
-      </section>
-    );
-  }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-8">

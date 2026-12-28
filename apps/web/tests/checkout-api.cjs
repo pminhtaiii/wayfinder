@@ -15,6 +15,7 @@ const { HandoffFastFailGuard } = api('./src/booking-intent/guards/handoff-fast-f
 async function start() {
   const calls = [];
   const accepted = new Set();
+  let revisedIntent;
   const moduleRef = await Test.createTestingModule({
     controllers: [BookingHandoffController, BookingIntentController],
     providers: [
@@ -46,11 +47,30 @@ async function start() {
         useValue: {
           getAdvisoryReadiness(user, dto) {
             if (!accepted.has(dto.handoffToken)) throw new ForbiddenException();
+            if (dto.passengers[0].source.type === 'inline')
+              return { scope: 'DOMESTIC', ready: true };
             return { scope: 'DOMESTIC' };
           },
           createIntent(user, dto) {
             if (!accepted.delete(dto.handoffToken)) throw new ForbiddenException();
+            if (dto.passengers[0].source.type === 'inline') {
+              revisedIntent = {
+                intentId: '22222222-2222-4222-8222-222222222222',
+                status: 'PENDING',
+                priceChanged: true,
+                confirmedPrice: 150,
+                currency: 'USD',
+                intentExpiresAt: new Date(Date.now() + 600000).toISOString(),
+              };
+              return revisedIntent;
+            }
             return { intentId: 'fixture-intent' };
+          },
+          getIntent(user, id) {
+            if (user !== 'fixture-traveler' || revisedIntent?.intentId !== id) {
+              throw new ForbiddenException();
+            }
+            return revisedIntent;
           },
         },
       },
@@ -79,6 +99,7 @@ async function start() {
   http.post('/reset', (_req, res) => {
     calls.length = 0;
     accepted.clear();
+    revisedIntent = undefined;
     res.status(204).end();
   });
   http.post('/api/auth/login', (_req, res) =>

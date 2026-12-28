@@ -118,3 +118,56 @@ test('handoff stays server-side until a validated intent succeeds exactly once',
     outstanding: 0,
   });
 });
+
+test('a revised chat fare survives refresh after the handoff is consumed', async ({ page }) => {
+  const csrf = await page.request.get('/api/auth/csrf');
+  const login = await page.request.post('/api/auth/callback/credentials', {
+    form: {
+      csrfToken: (await csrf.json()).csrfToken,
+      email: 'traveler@example.test',
+      password: 'fixture',
+      json: 'true',
+    },
+  });
+  expect(login.ok()).toBe(true);
+  await page.context().addCookies([
+    {
+      name: 'chat_handoff_token',
+      value: 'chk_handoff_v1_' + randomBytes(32).toString('base64url'),
+      domain: '127.0.0.1',
+      path: '/',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Strict',
+    },
+  ]);
+  await page.goto('/checkout/passengers');
+  await page.getByLabel('Given Name *').fill('Taylor');
+  await page.getByLabel('Family Name *').fill('Tester');
+  await page.getByLabel('Date of Birth *').fill('1990-01-01');
+  await page.getByLabel('Nationality').fill('VN');
+  await page.getByLabel('Email *').fill('traveler@example.test');
+  await page.getByLabel('Phone Number *').fill('901234567');
+  const intentPath = '/checkout/22222222-2222-4222-8222-222222222222';
+  await Promise.all([
+    page.waitForURL(intentPath + '/fare'),
+    page.getByRole('button', { name: 'Continue to Ancillaries' }).click(),
+  ]);
+  const accept = page.getByRole('button', { name: 'Accept new fare' });
+  await expect(accept).toBeVisible();
+  expect((await page.context().cookies()).some((c) => c.name === 'chat_handoff_token')).toBe(false);
+  await page.reload();
+  await expect(accept).toBeVisible();
+  await expect(page.getByText('150 USD')).toBeVisible();
+  const path = intentPath + '/ancillaries';
+  await page.route('**' + path, (route) =>
+    route.fulfill({ contentType: 'text/html', body: 'Extras' }),
+  );
+  await accept.click();
+  await expect(page).toHaveURL(path);
+  const observations = await (await page.request.get(fixture + '/observations')).json();
+  expect(
+    observations.calls.filter((call: string) => call === '/api/bookings/intents'),
+  ).toHaveLength(1);
+  expect(observations.outstanding).toBe(0);
+});

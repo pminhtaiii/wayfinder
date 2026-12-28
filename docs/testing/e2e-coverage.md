@@ -44,6 +44,8 @@ The three wrappers yield 16 + 1 + 1. Add 18 intake cases for 36. Deliberately le
 
 ## Run the added journeys
 
+`pnpm --filter @web/frontend test:system` runs T093 with the same disposable PostgreSQL and Redis services as the controlled runner below. Discovery with `--list` needs neither service. System execution accepts built-in reporters, project and grep filters, headed mode and zero retries. It rejects alternate configurations and file selectors.
+
 Run from the repository root, one command at a time. The checkout, development server and booking build share apps/web/.next. Install the pinned workspace dependencies, run `pnpm build:shared` and generate the client with `pnpm --filter @api/backend exec prisma generate`. Have Chrome, Docker, PostgreSQL 16 Alpine and Redis 7 Alpine images available. Prepare the locked agent environment and cache tiktoken cl100k_base as in end-to-end.yml before the offline chat runs. Leave ports 3000â€“3003 free. Windows must allow Playwright to stop its own process trees.
 
 ```powershell
@@ -70,4 +72,4 @@ Each controlled group uses a fresh local Next.js production build. Search and ca
 
 Controlled browser requests use `http://localhost:3000` so Playwright sends the production build's Secure session cookies. Standalone chat fixtures retain `http://127.0.0.1:3000`. The API and agent keep their own loopback addresses.
 
-Run `pnpm --filter @web/frontend test:checkout --retries=0` for the standalone checkout fixture. The controlled commands above are separate from the existing CI jobs. Required journey enforcement belongs to #403. See [mutation results](e2e-mutation-results.md).
+Run `pnpm --filter @web/frontend test:checkout --retries=0` for the standalone checkout fixture. It checks single-use handoffs and reloads a revised fare after the handoff cookie is cleared. The fixture substitutes upstream login and intent storage. The controlled commands above are separate from the existing CI jobs. Required journey enforcement belongs to #403. See [mutation results](e2e-mutation-results.md).
