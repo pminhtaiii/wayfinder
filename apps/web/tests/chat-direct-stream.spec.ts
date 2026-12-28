@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chatOrigin as WEB_ORIGIN } from './system/web-origin';
 
 type ActionHandoffFixture = {
   version: 1;
@@ -39,7 +40,7 @@ function buildActionHandoffFixture(handoffToken: string, offerId?: string): Acti
 // This verifies the direct-only browser client boundary with an intercepted FastAPI response.
 test.describe('Chat direct stream browser boundary (mocked FastAPI)', () => {
   test('confirms retired /api/chat/stream proxy route returns 404', async ({ request }) => {
-    const response = await request.post('http://127.0.0.1:3000/api/chat/stream', {
+    const response = await request.post(`${WEB_ORIGIN}/api/chat/stream`, {
       data: { message: 'hello proxy' },
     });
     expect(response.status()).toBe(404);
@@ -77,7 +78,7 @@ test.describe('Chat direct stream browser boundary (mocked FastAPI)', () => {
         await route.fulfill({
           status: 204,
           headers: {
-            'Access-Control-Allow-Origin': 'http://127.0.0.1:3000',
+            'Access-Control-Allow-Origin': WEB_ORIGIN,
             'Access-Control-Allow-Methods': 'POST, OPTIONS',
             'Access-Control-Allow-Headers':
               'Authorization, Content-Type, X-Trace-Id, X-Correlation-Id',
@@ -96,12 +97,12 @@ test.describe('Chat direct stream browser boundary (mocked FastAPI)', () => {
       await route.fulfill({
         status: 200,
         contentType: 'text/event-stream',
-        headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:3000' },
+        headers: { 'Access-Control-Allow-Origin': WEB_ORIGIN },
         body: 'event: done\ndata: {"sessionId":"continued-session"}\n\n',
       });
     });
 
-    await page.goto('http://127.0.0.1:3000/search');
+    await page.goto(`${WEB_ORIGIN}/search`);
     await page.waitForResponse('**/api/auth/session');
     const input = page.locator('input[placeholder="Type a message..."]');
     await input.fill('first turn');
@@ -118,7 +119,7 @@ test.describe('Chat direct stream browser boundary (mocked FastAPI)', () => {
     }
     expect(requests[0]).toMatchObject({
       authorization: 'Bearer browser-jwt',
-      origin: 'http://127.0.0.1:3000',
+      origin: WEB_ORIGIN,
       body: { message: 'first turn' },
     });
     expect(requests[0].body.sessionId).toBeUndefined();
@@ -127,7 +128,7 @@ test.describe('Chat direct stream browser boundary (mocked FastAPI)', () => {
     expect(requests[0].traceId).not.toBe(requests[0].correlationId);
     expect(requests[1]).toMatchObject({
       authorization: 'Bearer browser-jwt',
-      origin: 'http://127.0.0.1:3000',
+      origin: WEB_ORIGIN,
       body: { message: 'second turn', sessionId: 'continued-session' },
     });
     expect(requests[1].traceId).toMatch(/^chat_[a-f0-9]{32}$/);
@@ -161,7 +162,7 @@ test.describe('Chat direct stream browser boundary (mocked FastAPI)', () => {
         await route.fulfill({
           status: 204,
           headers: {
-            'Access-Control-Allow-Origin': 'http://127.0.0.1:3000',
+            'Access-Control-Allow-Origin': WEB_ORIGIN,
             'Access-Control-Allow-Methods': 'POST, OPTIONS',
             'Access-Control-Allow-Headers':
               'Authorization, Content-Type, X-Trace-Id, X-Correlation-Id',
@@ -204,12 +205,12 @@ test.describe('Chat direct stream browser boundary (mocked FastAPI)', () => {
       await route.fulfill({
         status: 200,
         contentType: 'text/event-stream',
-        headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:3000' },
+        headers: { 'Access-Control-Allow-Origin': WEB_ORIGIN },
         body: streamBody,
       });
     });
 
-    await page.goto('http://127.0.0.1:3000/search');
+    await page.goto(`${WEB_ORIGIN}/search`);
     const input = page.locator('input[placeholder="Type a message..."]');
     await input.fill('search flights');
     await input.press('Enter');

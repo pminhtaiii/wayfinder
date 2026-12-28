@@ -1,6 +1,6 @@
 import { expect, test, type Route } from '@playwright/test';
-
-const WEB_ORIGIN = 'http://127.0.0.1:3000';
+import { chatOrigin as WEB_ORIGIN } from './system/web-origin';
+import { sendChatTurn } from './system/send-chat-turn';
 
 const MOCK_SINGLE_INTERNATIONAL_PAYLOAD = {
   action: 'COMPLETE_PROFILE',
@@ -203,9 +203,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
     });
 
     await page.goto(`${WEB_ORIGIN}/?sessionId=sess_readiness_1`);
-    const chatInput = page.getByPlaceholder('Type a message...');
-    await chatInput.fill('check international flight readiness');
-    await chatInput.press('Enter');
+    await sendChatTurn(page, 'check international flight readiness');
 
     const card = page.getByTestId('booking-action-card');
     await expect(card).toBeVisible();
@@ -263,9 +261,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
     });
 
     await page.goto(`${WEB_ORIGIN}/?sessionId=sess_return_test`);
-    const chatInput = page.getByPlaceholder('Type a message...');
-    await chatInput.fill('check domestic readiness');
-    await chatInput.press('Enter');
+    await sendChatTurn(page, 'check domestic readiness');
 
     const card = page.getByTestId('booking-action-card');
     await expect(card).toBeVisible();
@@ -314,9 +310,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
     });
 
     await page.goto(`${WEB_ORIGIN}/?offerId=off_test_123&sessionId=sess_multi_123`);
-    const chatInput = page.getByPlaceholder('Type a message...');
-    await chatInput.fill('check multi passenger readiness');
-    await chatInput.press('Enter');
+    await sendChatTurn(page, 'check multi passenger readiness');
 
     const card = page.getByTestId('booking-action-card');
     await expect(card).toBeVisible();
@@ -375,9 +369,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
     });
 
     await page.goto(`${WEB_ORIGIN}/`);
-    const chatInput = page.getByPlaceholder('Type a message...');
-    await chatInput.fill('check readiness');
-    await chatInput.press('Enter');
+    await sendChatTurn(page, 'check readiness');
 
     await expect(page.getByTestId('booking-action-card')).toBeVisible();
 
@@ -427,6 +419,8 @@ test.describe('Booking Readiness Chat Handoff', () => {
       if (reqBody.message === 'trigger-root-pii') {
         payload = MOCK_MALICIOUS_ROOT_PII_PAYLOAD;
       } else if (reqBody.message === 'trigger-nested-pii') {
+        // Hold one invalid response until the pending turn is visible. Others return immediately.
+        await expect(page.getByPlaceholder('Type a message...')).toHaveAttribute('aria-busy', 'true');
         payload = MOCK_MALICIOUS_NESTED_PII_PAYLOAD;
       } else if (reqBody.message === 'trigger-target-mismatch') {
         payload = MOCK_MALICIOUS_TARGET_MISMATCH_PAYLOAD;
@@ -445,12 +439,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
 
     const triggers = ['trigger-root-pii', 'trigger-nested-pii', 'trigger-target-mismatch'];
     for (const trigger of triggers) {
-      const chatInput = page.getByPlaceholder('Type a message...');
-      await chatInput.fill(trigger);
-      await chatInput.press('Enter');
-
-      // Allow stream parse & React render cycle to complete
-      await page.waitForTimeout(200);
+      await sendChatTurn(page, trigger);
 
       // Must fail closed: zero cards rendered
       await expect(page.getByTestId('booking-action-card')).toHaveCount(0);
@@ -477,9 +466,19 @@ test.describe('Booking Readiness Chat Handoff', () => {
     await page.goto(`${WEB_ORIGIN}/register`);
     await page.fill('input[name="email"]', email);
     await page.fill('input[name="password"]', 'Password123!');
-    await page.click('button[type="submit"]');
-    await expect(page).toHaveURL(/.*127\.0\.0\.1:3000\/$/, { timeout: 30000 });
-    await page.waitForLoadState('networkidle');
+    const [registered, signedIn] = await Promise.all([
+      page.waitForResponse(
+        (res) => res.request().method() === 'POST' && res.url().endsWith('/api/auth/register'),
+      ),
+      page.waitForResponse(
+        (res) => res.request().method() === 'POST' && res.url() === WEB_ORIGIN + '/api/auth/callback/credentials',
+      ),
+      page.click('button[type="submit"]'),
+    ]);
+    expect(registered.status()).toBe(201);
+    expect(signedIn.ok()).toBe(true);
+    await expect(page).toHaveURL(`${WEB_ORIGIN}/dashboard`, { timeout: 30000 });
+    await expect(page.getByPlaceholder('Type a message...')).toBeEditable();
 
     const streamRequests: Array<{ message: string; sessionId?: string }> = [];
 
@@ -552,11 +551,9 @@ test.describe('Booking Readiness Chat Handoff', () => {
 
     // 1. User starts on chat page with active session
     const activeSessionId = 'sess_flow_test_101';
-    await page.goto(`${WEB_ORIGIN}/?sessionId=${activeSessionId}`);
+    await page.goto(`${WEB_ORIGIN}/dashboard?sessionId=${activeSessionId}`);
 
-    const chatInput = page.getByPlaceholder('Type a message...');
-    await chatInput.fill('Book flight to SGN');
-    await chatInput.press('Enter');
+    await sendChatTurn(page, 'Book flight to SGN');
 
     // 2. Action card appears
     const card = page.getByTestId('booking-action-card');
@@ -568,7 +565,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
 
     // 4. Browser navigates to /profile with validated returnTo
     await expect(page).toHaveURL(
-      new RegExp(`/profile\\?returnTo=%2F%3FsessionId%3D${activeSessionId}%26autoResume%3Dtrue`),
+      new RegExp(`/profile\\?returnTo=%2Fdashboard%3FsessionId%3D${activeSessionId}%26autoResume%3Dtrue`),
       { timeout: 15000 },
     );
     await expect(
@@ -580,7 +577,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
     await expect(backLink).toBeVisible();
     await expect(backLink).toHaveAttribute(
       'href',
-      `/?sessionId=${activeSessionId}&autoResume=true`,
+      `/dashboard?sessionId=${activeSessionId}&autoResume=true`,
     );
 
     // 6. User fills required profile fields on /profile
@@ -599,7 +596,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
     // 8. User returns back to chat via return link
     await page.getByRole('link', { name: /Return and continue booking/i }).click();
     await expect(page).toHaveURL(
-      new RegExp(`.*\\/\\?sessionId=${activeSessionId}&autoResume=true`),
+      `${WEB_ORIGIN}/dashboard?sessionId=${activeSessionId}&autoResume=true`,
       { timeout: 15000 },
     );
 

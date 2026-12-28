@@ -1,97 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import type { TravelerProfileResponse } from '@/lib/profile-contract';
 import type { BookingReadinessResponse, CheckoutPassengerRequest } from '@/lib/checkout';
-
-interface PassengerFormClientProps {
-  flight: {
-    id: string;
-    adults: number;
-    children: number;
-    infants: number;
-  };
-  profile: TravelerProfileResponse | null;
-  offerPassengers: Array<{ id: string; type: 'ADULT' | 'CHILD' | 'INFANT' }>;
-  accessToken?: string;
-  offerId?: string;
-  handoff?: boolean;
-}
-
-type FormPassenger = {
-  offerPassengerId: string;
-  type: 'ADULT' | 'CHILD' | 'INFANT';
-  givenName: string;
-  familyName: string;
-  dateOfBirth: string;
-  gender: string;
-  title: string;
-  email: string;
-  phoneCountryCode: string;
-  phoneNumber: string;
-  nationality: string;
-  documentType: string;
-  passportNumber: string;
-  passportExpiry: string;
-  issuingCountry: string;
-};
-
-function initialPassengers(
-  flight: PassengerFormClientProps['flight'],
-  offerPassengers: PassengerFormClientProps['offerPassengers'],
-): FormPassenger[] {
-  const source =
-    offerPassengers.length > 0
-      ? offerPassengers
-      : [
-          ...Array.from({ length: flight.adults }, () => ({ id: '', type: 'ADULT' as const })),
-          ...Array.from({ length: flight.children || 0 }, () => ({
-            id: '',
-            type: 'CHILD' as const,
-          })),
-          ...Array.from({ length: flight.infants || 0 }, () => ({
-            id: '',
-            type: 'INFANT' as const,
-          })),
-        ];
-
-  return source.map((passenger) => ({
-    offerPassengerId: passenger.id,
-    type: passenger.type,
-    givenName: '',
-    familyName: '',
-    dateOfBirth: '',
-    gender: 'male',
-    title: 'Mr',
-    email: '',
-    phoneCountryCode: '+1',
-    phoneNumber: '',
-    nationality: '',
-    documentType: '',
-    passportNumber: '',
-    passportExpiry: '',
-    issuingCountry: '',
-  }));
-}
-
-function profileValues(profile: TravelerProfileResponse): Partial<FormPassenger> {
-  return {
-    givenName: profile.identity?.givenName ?? '',
-    familyName: profile.identity?.familyName ?? '',
-    dateOfBirth: profile.identity?.dateOfBirth?.slice(0, 10) ?? '',
-    gender: profile.identity?.gender ?? 'male',
-    title: profile.identity?.title ?? 'Mr',
-    email: profile.contact?.email ?? '',
-    phoneCountryCode: profile.contact?.phoneCountryCode ?? '+1',
-    phoneNumber: profile.contact?.phoneNumber ?? '',
-    nationality: profile.travelDocument?.nationality ?? '',
-    documentType: profile.travelDocument?.documentType ?? '',
-    passportNumber: profile.travelDocument?.passportNumber ?? '',
-    passportExpiry: profile.travelDocument?.passportExpiry?.slice(0, 10) ?? '',
-    issuingCountry: profile.travelDocument?.issuingCountry ?? '',
-  };
-}
+import {
+  initialPassengers,
+  profileValues,
+  type FormPassenger,
+  type PassengerFormClientProps,
+} from './passenger-form-values';
 
 function safeErrorMessage(status: number, code: unknown): string {
   if (status === 409 && code === 'PROFILE_CHANGED') {
@@ -121,6 +38,14 @@ export function PassengerFormClient({
   const [profileSelected, setProfileSelected] = useState(false);
   const [profileStale, setProfileStale] = useState(false);
   const [loading, setLoading] = useState(false);
+  // Controlled fields can lose edits made before hydration attaches their handlers.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const [revisedFare, setRevisedFare] = useState<{
+    intentId: string;
+    amount: number;
+    currency: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
 
@@ -304,6 +229,9 @@ export function PassengerFormClient({
       const createBody = (await createResponse.json().catch(() => null)) as {
         code?: string;
         intentId?: string;
+        priceChanged?: boolean;
+        confirmedPrice?: number;
+        currency?: string;
         message?: string;
       } | null;
 
@@ -314,7 +242,22 @@ export function PassengerFormClient({
         throw new Error(safeErrorMessage(createResponse.status, createBody?.code));
       }
 
-      router.push(`/checkout/${createBody.intentId}/ancillaries`);
+      const { intentId, priceChanged, confirmedPrice, currency } = createBody;
+      if (
+        priceChanged ||
+        (flight.confirmedPrice !== undefined &&
+          confirmedPrice !== undefined &&
+          flight.confirmedPrice !== confirmedPrice) ||
+        (flight.currency && currency && flight.currency !== currency)
+      ) {
+        if (typeof confirmedPrice !== 'number' || !Number.isFinite(confirmedPrice) || !currency) {
+          throw new Error('The new fare could not be verified. Please search again.');
+        }
+        setRevisedFare({ intentId, amount: confirmedPrice, currency });
+        return;
+      }
+
+      router.push(`/checkout/${intentId}/ancillaries`);
     } catch (submissionError: unknown) {
       setError(
         submissionError instanceof Error
@@ -326,6 +269,33 @@ export function PassengerFormClient({
     }
   };
 
+  if (revisedFare) {
+    return (
+      <section className="card space-y-4">
+        <h2 className="text-xl font-semibold">Your fare has changed</h2>
+        <p role="alert">
+          The new total is{' '}
+          <strong>
+            {revisedFare.amount} {revisedFare.currency}
+          </strong>
+          . Accept this fare to continue or search for another flight.
+        </p>
+        <div className="flex flex-wrap gap-4">
+          <button
+            type="button"
+            className="btn-primary px-8 py-3"
+            onClick={() => router.push(`/checkout/${revisedFare.intentId}/ancillaries`)}
+          >
+            Accept new fare
+          </button>
+          <button type="button" onClick={() => router.push('/search')}>
+            Search again
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit} className="space-y-8">
       {error && (
@@ -336,7 +306,11 @@ export function PassengerFormClient({
       )}
 
       {passengers.map((passenger, index) => (
-        <div key={passenger.offerPassengerId || index} className="card space-y-6">
+        <fieldset
+          key={passenger.offerPassengerId || index}
+          disabled={!hydrated || loading}
+          className="card min-w-0 space-y-6"
+        >
           <div className="flex justify-between items-center border-b border-card-border pb-4">
             <h3 className="text-lg font-bold text-text-primary">
               Passenger {index + 1} ({passenger.type})
@@ -492,11 +466,11 @@ export function PassengerFormClient({
               </label>
             </div>
           </div>
-        </div>
+        </fieldset>
       ))}
 
       <div className="flex justify-end">
-        <button type="submit" disabled={loading} className="btn-primary px-8 py-3">
+        <button type="submit" disabled={!hydrated || loading} className="btn-primary px-8 py-3">
           {loading ? 'Checking readiness...' : 'Continue to Ancillaries'}
         </button>
       </div>
