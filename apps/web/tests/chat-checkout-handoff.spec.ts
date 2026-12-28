@@ -1,17 +1,16 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-
-const WEB_ORIGIN = 'http://127.0.0.1:3000';
+import { chatOrigin as WEB_ORIGIN } from './system/web-origin';
 const HANDOFF_TOKEN = `chk_handoff_v1_${'a'.repeat(43)}`;
 
 // User-approved review fix (2026-08-10): align existing expectations with the strict handoff contract.
 
 async function loginAsNewUser(page: Page): Promise<void> {
   const unique = Date.now() + Math.floor(Math.random() * 10000);
-  await page.goto('http://127.0.0.1:3000/register');
+  await page.goto(`${WEB_ORIGIN}/register`);
   await page.fill('input[name="email"]', `test${unique}@example.com`);
   await page.fill('input[name="password"]', 'Password123!');
   await page.click('button[type="submit"]');
-  await expect(page).toHaveURL(/.*127\.0\.0\.1:3000\/$/, { timeout: 15000 });
+  await expect(page).toHaveURL(`${WEB_ORIGIN}/dashboard`, { timeout: 15000 });
   await page.waitForLoadState('networkidle');
   await expect
     .poll(async () => {
@@ -101,8 +100,8 @@ test.describe('Chat Checkout Handoff', () => {
     for (const headers of [
       {},
       { Origin: 'not a URL' },
-      { Origin: 'https://127.0.0.1:3000' },
-      { Referer: 'http://127.0.0.1:3001/checkout' },
+      { Origin: WEB_ORIGIN.replace('http:', 'https:') },
+      { Referer: WEB_ORIGIN.replace(':3000', ':3001/checkout') },
     ]) {
       const response = await page.request.post(`${WEB_ORIGIN}/checkout/handoff`, {
         form: { handoffToken: HANDOFF_TOKEN },
@@ -115,7 +114,7 @@ test.describe('Chat Checkout Handoff', () => {
 
   test('should render strict checkout card from ACTION_HANDOFF event', async ({ page }) => {
     await setupMockStream(page);
-    await page.goto('http://127.0.0.1:3000/search');
+    await page.goto(`${WEB_ORIGIN}/search`);
 
     // Type in chat to trigger the mocked stream
     await page.fill('input[placeholder="Type a message..."]', 'I want to checkout');
@@ -169,7 +168,7 @@ test.describe('Chat Checkout Handoff', () => {
       });
     });
 
-    await page.goto('http://127.0.0.1:3000/search');
+    await page.goto(`${WEB_ORIGIN}/search`);
     await page.fill('input[placeholder="Type a message..."]', 'show profile requirements');
     await page.keyboard.press('Enter');
 
@@ -185,7 +184,7 @@ test.describe('Chat Checkout Handoff', () => {
     await page.route(`${WEB_ORIGIN}/checkout/passengers`, async (route) => {
       await route.fulfill({ status: 200, contentType: 'text/html', body: '<main>Checkout</main>' });
     });
-    await page.goto('http://127.0.0.1:3000/search');
+    await page.goto(`${WEB_ORIGIN}/search`);
 
     await page.fill('input[placeholder="Type a message..."]', 'checkout');
     await page.keyboard.press('Enter');
@@ -224,7 +223,7 @@ test.describe('Chat Checkout Handoff', () => {
 
   test('should enforce browser-storage privacy', async ({ page }) => {
     await setupMockStream(page);
-    await page.goto('http://127.0.0.1:3000/search');
+    await page.goto(`${WEB_ORIGIN}/search`);
 
     await page.fill('input[placeholder="Type a message..."]', 'checkout');
     await page.keyboard.press('Enter');
@@ -259,7 +258,7 @@ test.describe('Chat Checkout Handoff', () => {
     await page.route(`${WEB_ORIGIN}/checkout/passengers`, async (route) => {
       await route.fulfill({ status: 200, contentType: 'text/html', body: '<main>Checkout</main>' });
     });
-    await page.goto('http://127.0.0.1:3000/search');
+    await page.goto(`${WEB_ORIGIN}/search`);
     await page.fill('input[placeholder="Type a message..."]', 'checkout');
     await page.keyboard.press('Enter');
     const continueButton = page.getByRole('button', { name: 'Continue to Checkout' });

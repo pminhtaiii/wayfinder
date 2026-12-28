@@ -1,3 +1,4 @@
+import { openAuthenticatedSearch } from './system/chat-session';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 
@@ -219,17 +220,13 @@ test.describe('T093 real direct-stream checkout flow', () => {
       };
     }, AGENT_ORIGIN);
 
-    const clientSessionResponse = page.waitForResponse(
-      (response) =>
-        response.url() === `${WEB_ORIGIN}/api/auth/session` &&
-        response.request().method() === 'GET',
-      { timeout: T093_BROWSER_TIMEOUT_MS },
-    );
-    await page.goto(`${WEB_ORIGIN}/search`);
-    expect((await clientSessionResponse).ok()).toBe(true);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(2000);
+    await openAuthenticatedSearch(page, WEB_ORIGIN, email, T093_BROWSER_TIMEOUT_MS);
+    const currentSession = await page.request.get(`${WEB_ORIGIN}/api/auth/session`);
+    expect(currentSession.ok()).toBe(true);
+    expect((await currentSession.json()).user?.email === email).toBe(true);
     const chatInput = page.locator('input[placeholder="Type a message..."]');
+    await expect(chatInput).toBeEditable();
+    await expect(chatInput).toHaveAttribute('aria-busy', 'false');
 
     const departureDate = utcDateAfterDays(90);
     const searchMessage = `Find one domestic flight from SGN to HAN on ${departureDate} for one adult.`;
@@ -249,6 +246,8 @@ test.describe('T093 real direct-stream checkout flow', () => {
       .toBe(1);
 
     const firstStream = streamResponses[0];
+    await expect(chatInput).toHaveAttribute('aria-busy', 'false');
+    await expect(chatInput).toBeEditable();
     expect(firstStream.url()).toBe(`${AGENT_ORIGIN}/chat/stream`);
     const firstRequestBody = firstStream.request().postDataJSON() as JsonObject;
     const firstStreamBody = await page.evaluate(
@@ -268,7 +267,8 @@ test.describe('T093 real direct-stream checkout flow', () => {
     expect(firstDone).toHaveLength(1);
     const sessionId = (firstDone[0].data as JsonObject).sessionId;
     expect(typeof sessionId).toBe('string');
-    expect((sessionId as string).length).toBeGreaterThan(0);
+    if (typeof sessionId !== 'string') throw Error('Missing chat session identifier');
+    expect(sessionId.length).toBeGreaterThan(0);
     expect(firstEvents.filter((event) => event.event === 'ACTION_HANDOFF')).toHaveLength(0);
 
     await chatInput.fill('I explicitly select flight 1 and want to continue to checkout.');
@@ -287,6 +287,8 @@ test.describe('T093 real direct-stream checkout flow', () => {
       .toBe(2);
 
     const secondStream = streamResponses[1];
+    await expect(chatInput).toHaveAttribute('aria-busy', 'false');
+    await expect(page.getByRole('button', { name: 'Continue to Checkout' })).toBeVisible();
     const secondRequestBody = secondStream.request().postDataJSON() as JsonObject;
     const secondStreamBody = await page.evaluate(
       () => (window as Window & { __t093StreamBodies?: string[] }).__t093StreamBodies?.[1] ?? '',
@@ -348,7 +350,6 @@ test.describe('T093 real direct-stream checkout flow', () => {
         .join('\n'),
     ).not.toContain(handoffToken);
 
-    await expect(page.getByRole('button', { name: 'Continue to Checkout' })).toBeVisible();
     const renderedChatDom = await page.locator('html').evaluate((element) => element.outerHTML);
     expect(renderedChatDom).not.toContain(handoffToken);
 

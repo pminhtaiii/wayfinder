@@ -1,8 +1,35 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 const bookingId = '8a7466ab-78bd-4a45-8e9e-9b3c62269a9a';
+
+// The next server render represents the same booking reviewed in this or another tab.
+// Its changed heading proves the refreshed data reached the mounted detail view.
+async function prepareReviewedBooking(page: Page) {
+  await page.context().addCookies([
+    { name: 'mock-scenario', value: 'disruption-acknowledged', domain: '127.0.0.1', path: '/' },
+  ]);
+}
+
+async function expectReviewedBooking(page: Page) {
+  await expect(page.getByRole('heading', { name: 'Flight Changes Under Review' })).toBeVisible();
+}
+
+async function openBooking(page: Page) {
+  // Observe early responses, but start checking hydration only after navigation.
+  let status: number | undefined;
+  const observe = (response: Response) => {
+    if (new URL(response.url()).pathname === '/api/auth/session') status = response.status();
+  };
+  page.on('response', observe);
+  try {
+    await page.goto(`/bookings/${bookingId}`);
+    await expect.poll(() => status).toBe(200);
+  } finally {
+    page.off('response', observe);
+  }
+}
 
 async function authenticateClientSession(page: Page) {
   await page.route('**/api/auth/session', async (route) => {
@@ -136,9 +163,7 @@ test.describe('Booking Seam Characterization - User Flows', () => {
       },
     );
 
-    const sessionPromise = page.waitForResponse((res) => res.url().includes('/api/auth/session'));
-    await page.goto(`/bookings/${bookingId}`);
-    await sessionPromise;
+    await openBooking(page);
 
     // Disruption Alert & Summary checks
     await expect(page.getByText('Flight Disruption Detected')).toBeVisible();
@@ -148,16 +173,18 @@ test.describe('Booking Seam Characterization - User Flows', () => {
     await expect(page.getByText('Schedule Instability Alert')).toBeVisible();
     await expect(page.getByText('Review Required')).toBeVisible();
 
+    await prepareReviewedBooking(page);
     const ackButton = page.getByRole('button', { name: 'I understand' });
     await expect(ackButton).toBeVisible();
     await ackButton.click();
 
-    expect(ackCalled).toBe(true);
     await expect(page.getByText('Successfully acknowledged the changes.')).toBeVisible();
-    await page.waitForTimeout(1000);
+    expect(ackCalled).toBe(true);
+    await expectReviewedBooking(page);
     await expect(page.getByText('Successfully acknowledged the changes.')).toBeVisible();
 
     await page.goto('/bookings/11111111-1111-4111-8111-111111111111');
+    await expectReviewedBooking(page);
     await expect(page.getByText('Successfully acknowledged the changes.')).toHaveCount(0);
   });
 
@@ -187,15 +214,13 @@ test.describe('Booking Seam Characterization - User Flows', () => {
       },
     );
 
-    const sessionPromise = page.waitForResponse((res) => res.url().includes('/api/auth/session'));
-    await page.goto(`/bookings/${bookingId}`);
-    await sessionPromise;
+    await openBooking(page);
 
     const acceptButton = page.getByRole('button', { name: 'Accept current itinerary' });
     await expect(acceptButton).toBeVisible();
     await acceptButton.click();
 
-    expect(acceptCalled).toBe(true);
+    await expect.poll(() => acceptCalled).toBe(true);
   });
 
   test('handles 409 conflict during disruption action gracefully', async ({ page, context }) => {
@@ -224,23 +249,28 @@ test.describe('Booking Seam Characterization - User Flows', () => {
       },
     );
 
-    const sessionPromise = page.waitForResponse((res) => res.url().includes('/api/auth/session'));
-    await page.goto(`/bookings/${bookingId}`);
-    await sessionPromise;
+    await openBooking(page);
 
     // Wait for the booking detail and disruption review section to mount
     await expect(page.getByText('Review Required')).toBeVisible();
 
+    await prepareReviewedBooking(page);
+    // Keep the refresh pending until feedback is rendered against the previous revision.
+    await page.route((url) => url.pathname === `/bookings/${bookingId}`, async (route) => {
+      await expect(page.getByText('A newer change exists and must be reviewed.')).toBeVisible();
+      await expect(page.getByText('Flight Disruption Detected')).toBeVisible();
+      await route.continue();
+    });
     const ackButton = page.getByRole('button', { name: 'I understand' });
     await expect(ackButton).toBeVisible();
     await ackButton.click();
 
     await expect(page.getByText('A newer change exists and must be reviewed.')).toBeVisible();
-    // Allow the router.refresh() RSC update to reconcile the same client component instance.
-    await page.waitForTimeout(1000);
+    await expectReviewedBooking(page);
     await expect(page.getByText('A newer change exists and must be reviewed.')).toBeVisible();
 
     await page.goto('/bookings/11111111-1111-4111-8111-111111111111');
+    await expectReviewedBooking(page);
     await expect(page.getByText('A newer change exists and must be reviewed.')).toHaveCount(0);
   });
 
@@ -252,7 +282,7 @@ test.describe('Booking Seam Characterization - User Flows', () => {
 
     let quoteRequested = false;
     let cancelRequested = false;
-    let capturedCancelPayload: { quoteId?: string } | null = null;
+    const captured: { cancelPayload?: { quoteId?: string } } = {};
 
     await context.addCookies([
       {
@@ -284,7 +314,7 @@ test.describe('Booking Seam Characterization - User Flows', () => {
 
     await page.route(`**/api/booking-management/bookings/${bookingId}/cancellation`, async (route) => {
       cancelRequested = true;
-      capturedCancelPayload = route.request().postDataJSON();
+      captured.cancelPayload = route.request().postDataJSON();
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -298,9 +328,7 @@ test.describe('Booking Seam Characterization - User Flows', () => {
       });
     });
 
-    const sessionPromise = page.waitForResponse((res) => res.url().includes('/api/auth/session'));
-    await page.goto(`/bookings/${bookingId}`);
-    await sessionPromise;
+    await openBooking(page);
 
     // Click "Cancel booking" button
     const cancelBookingButton = page.getByRole('button', { name: 'Cancel booking' });
@@ -329,7 +357,7 @@ test.describe('Booking Seam Characterization - User Flows', () => {
 
     expect(quoteRequested).toBe(true);
     expect(cancelRequested).toBe(true);
-    expect(capturedCancelPayload?.quoteId).toBe('quote-char-789');
+    expect(captured.cancelPayload?.quoteId).toBe('quote-char-789');
   });
 });
 
