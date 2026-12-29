@@ -15,7 +15,7 @@ Use one route for new work. Fetch origin/main, create a fresh feat/scope-descrip
 - Follow [code standards](context/code-standards.md) and [library guidance](context/library-docs.md). Check the installed Next.js version and relevant bundled guide before frontend changes. If `dist/docs` is absent, use the installed README and the project's existing App Router patterns.
 - Use PowerShell on Windows. Prefer focused patches, inspect the diff and use the pinned workspace tools. Keep the canonical skills under `.agents/skills`. Run `pnpm sync:skills` to link Claude locally.
 - Start with [the affected tests](context/testing.md). Protect existing E2E assertions, fixtures and runners. Get explicit approval before modifying them. Add independent tests freely. Keep external booking and payment effects disabled during verification.
-- Report commands, outcomes, skipped checks and remaining risk. Stop after a repeated unresolved failure and explain the blocker. Use optional review and PR skills only when requested.
+- Report commands, outcomes, skipped checks and remaining risk. After two failures with the same underlying cause, stop repeating the same attempt. Investigate the root cause, collect diagnostic evidence, and pursue a materially different recovery approach. Continue independent work in parallel. Escalate to the user only when further progress requires a decision, authorization, unavailable dependency, or external access. Never weaken acceptance criteria to obtain a passing result. Use optional review and PR skills only when requested.
 
 <!-- SPECKIT START -->
 For workflow maintenance use the [contributor plan](specs/031-contributor-workflow/plan.md) and [ticket ledger](specs/031-contributor-workflow/tickets/).
