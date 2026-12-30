@@ -232,6 +232,18 @@ describe('PaymentService', () => {
       });
     });
 
+    it('reports an internal reservation as pending while polling', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValueOnce({
+        id: 'pay-123',
+        status: 'RESERVED',
+        bookingIntent: { userId: 'user-123', status: 'AWAITING_PAYMENT' },
+      });
+
+      await expect(service.getPaymentStatus('pay-123', 'user-123')).resolves.toMatchObject({
+        status: 'PENDING',
+      });
+    });
+
     it('throws NotFoundException when payment does not exist', async () => {
       mockPrisma.payment.findUnique.mockResolvedValueOnce(null);
 

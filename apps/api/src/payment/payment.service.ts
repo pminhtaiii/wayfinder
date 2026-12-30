@@ -10,6 +10,7 @@ import {
   HttpStatus,
   Optional,
 } from '@nestjs/common';
+import { toPublicPaymentStatus } from '@shared/types/payment.types';
 import { PrismaService } from '@/prisma/prisma.service';
 import { StripeService } from '@/common/stripe.service';
 import { PaymentIdempotencyService } from '@/idempotency/payment-idempotency.service';
@@ -875,7 +876,7 @@ export class PaymentService {
 
     return {
       paymentId: payment.id,
-      status: payment.status,
+      status: toPublicPaymentStatus(payment.status),
       amount: payment.amount,
       currency: payment.currency,
       bookingIntentStatus: payment.bookingIntent.status,
