@@ -4,6 +4,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '@/prisma/prisma.service';
 import { BookingLifecycleService } from '@/booking-lifecycle/booking-lifecycle.service';
 import { BookingWithRelations } from '@/booking-lifecycle/booking-lifecycle.types';
+import { bookingsForTab } from './booking-list';
 import { detailTimes } from './airport-time';
 import { FlightSegmentSnapshotDto } from '@shared/booking-types';
 import { toPublicPaymentStatus } from '@shared/types/payment.types';
@@ -130,52 +131,7 @@ export class BookingManagementService {
     limit: number,
   ): Promise<BookingListResponseDto> {
     const now = new Date();
-    const activeStatuses: BookingStatus[] = [
-      BookingStatus.PROCESSING,
-      BookingStatus.CONFIRMED,
-      BookingStatus.CANCELLATION_PENDING,
-      BookingStatus.CANCELLED_PENDING_REFUND,
-      BookingStatus.FAILED,
-    ];
-    const pastTerminalStatuses: BookingStatus[] = [
-      BookingStatus.COMPLETED,
-      BookingStatus.CANCELLED_AND_REFUNDED,
-      BookingStatus.CANCELLED_NO_REFUND,
-    ];
-
-    const where =
-      tab === 'past'
-        ? {
-            userId,
-            OR: [
-              { status: { in: pastTerminalStatuses } },
-              { status: { in: activeStatuses }, departureAt: { lte: now } },
-            ],
-          }
-        : {
-            userId,
-            status: { in: activeStatuses },
-            OR: [{ departureAt: null }, { departureAt: { gt: now } }],
-          };
-
-    const bookings = await this.prisma.booking.findMany({
-      where,
-      include: {
-        payment: { select: { id: true, status: true, stripePaymentIntentId: true } },
-        bookingIntent: { select: { id: true, supplierOfferId: true } },
-        activeDisruptionRevision: {
-          include: {
-            segments: { orderBy: { globalOrder: 'asc' } },
-            notificationOutbox: true,
-          },
-        },
-        itineraryRevisions: {
-          orderBy: { version: 'desc' },
-          take: 1,
-          include: { segments: { orderBy: { globalOrder: 'asc' } } },
-        },
-      },
-    });
+    const bookings = await bookingsForTab(this.prisma, userId, tab, now);
 
     const staleThreshold = new Date(Date.now() - 15 * 60 * 1000);
     const reconciledBookings = await Promise.all(
@@ -248,8 +204,17 @@ export class BookingManagementService {
     const staleThreshold = new Date(Date.now() - 15 * 60 * 1000);
     this.requestReconciliationIfStale(initialBooking, staleThreshold);
 
+    const times = await detailTimes(
+      this.prisma,
+      initialBooking.flightSnapshot,
+      initialBooking.departureAt,
+    );
     const booking = (await this.bookingLifecycleService.checkAndCompleteBooking(
-      initialBooking as unknown as BookingWithRelations,
+      {
+        ...initialBooking,
+        departureAt: times.departureAt,
+        flightSnapshot: times.flightSnapshot,
+      } as unknown as BookingWithRelations,
     )) as unknown as typeof initialBooking;
 
     const passengers = booking.bookingIntent?.passengers || [];
@@ -281,7 +246,6 @@ export class BookingManagementService {
         }
       : null;
 
-    const times = await detailTimes(this.prisma, booking.flightSnapshot, booking.departureAt);
     // Keep the original snapshot available, but never present part of a route
     // as a complete itinerary when a local clock reading is ambiguous.
     const itinerary = this.mapDisruptionAndItinerary({

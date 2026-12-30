@@ -1,3 +1,4 @@
+import { freshOffer, paidOrder } from './supplier-offer.fixture';
 process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 'a'.repeat(64);
 process.env.STRIPE_SECRET_KEY = 'sk_test_fake';
 process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_fake';
@@ -91,8 +92,9 @@ describe('Booking Passenger Final Validation (E2E) - Task T068', () => {
 
   beforeEach(async () => {
     // Human approval 2026-10-02: supply the existing adult fixture at the new offer boundary.
-    jest.spyOn(duffelOrderAdapter, 'getOfferById').mockResolvedValue({
-      passengers: [{ id: 'pas_1', type: 'adult' }],
+    jest.spyOn(duffelOrderAdapter, 'getOfferById').mockImplementation(async (id) => {
+      const row = await prisma.flightOffer.findFirstOrThrow({ where: { supplierOfferId: id } });
+      return freshOffer(id, undefined, (row.rawOffer as { slices: unknown }).slices);
     });
 
     // Clean tables in FK dependency order
@@ -331,9 +333,10 @@ describe('Booking Passenger Final Validation (E2E) - Task T068', () => {
 
       const duffelCreateOrderSpy = jest.spyOn(duffelOrderAdapter, 'createOrder').mockResolvedValue({
         id: `ord_${crypto.randomUUID()}`,
+        ...paidOrder,
         booking_reference: 'DOM123',
         slices: (flightOffer.rawOffer as any).slices,
-        passengers: [{ id: 'pas_duffel_1', given_name: 'Grace', family_name: 'Hopper' }],
+        passengers: [{ id: 'pas_1', type: 'adult', born_on: '1980-05-15', given_name: 'Grace', family_name: 'Hopper' }],
       } as any);
 
       // Step 1: Create Payment
@@ -464,9 +467,10 @@ describe('Booking Passenger Final Validation (E2E) - Task T068', () => {
           capturedPassengerInput.passengers = input.passengers;
           return {
             id: `ord_${crypto.randomUUID()}`,
+            ...paidOrder,
             booking_reference: 'INTL123',
             slices: (flightOffer.rawOffer as any).slices,
-            passengers: [{ id: 'pas_duffel_1', given_name: 'Ada', family_name: 'Lovelace' }],
+            passengers: [{ id: 'pas_1', type: 'adult', born_on: '1990-11-27', given_name: 'Ada', family_name: 'Lovelace' }],
           };
         });
 
@@ -1000,9 +1004,10 @@ describe('Booking Passenger Final Validation (E2E) - Task T068', () => {
       mockStripeServices(piId1);
       jest.spyOn(duffelOrderAdapter, 'createOrder').mockResolvedValue({
         id: `ord_${crypto.randomUUID()}`,
+        ...paidOrder,
         booking_reference: 'PII123',
         slices: (flightOffer1.rawOffer as any).slices,
-        passengers: [{ id: 'pas_1', given_name: 'Grace', family_name: 'Hopper' }],
+        passengers: [{ id: 'pas_1', type: 'adult', born_on: '1980-05-15', given_name: 'Grace', family_name: 'Hopper' }],
       } as any);
 
       const createRes1 = await request(app.getHttpServer())

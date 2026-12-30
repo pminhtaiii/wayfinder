@@ -1,3 +1,4 @@
+import { domesticSlices, freshOffer, paidOrder } from './supplier-offer.fixture';
 import { Test } from '@nestjs/testing';
 import {
   FULFILLMENT_GATEWAY_PORT,
@@ -27,7 +28,12 @@ describe('SupplierOrderModule (E2E)', () => {
     const getOffer = jest.fn(async (offerId: string) => {
       expect(offerId).toBe('off_graph_123');
       events.push('offer');
-      return { data: { passengers: offerPassengers } };
+      return {
+        data: {
+          ...freshOffer(offerId, offerPassengers),
+          available_services: [{ id: 'srv_bag_123', total_amount: '5.00', total_currency: 'USD' }],
+        },
+      };
     });
     const cacheCheck = jest.fn().mockResolvedValue({ allowed: true, storeError: false });
     let requestBody: unknown;
@@ -38,7 +44,20 @@ describe('SupplierOrderModule (E2E)', () => {
       requestBody = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
       return new Response(
         JSON.stringify({
-          data: { id: 'ord_graph_123', booking_reference: 'GRAPH1', passengers: [] },
+          data: {
+            ...paidOrder,
+            total_amount: '110.00',
+            id: 'ord_graph_123',
+            booking_reference: 'GRAPH1',
+            slices: domesticSlices,
+            metadata: { bookingIntentId: 'intent_graph', paymentId: 'pay_graph' },
+            passengers: [
+              { id: 'pas_adult_1', type: 'adult', given_name: 'Ada', family_name: 'Lovelace', born_on: '1990-11-27' },
+              { id: 'pas_adult_2', type: 'adult', given_name: 'Grace', family_name: 'Hopper', born_on: '1980-04-15' },
+              { id: 'pas_child_1', type: 'child', given_name: 'Alan', family_name: 'Turing', born_on: '2015-06-23' },
+              { id: 'pas_infant_1', type: 'infant_without_seat', given_name: 'Katherine', family_name: 'Johnson', born_on: '2025-01-12' },
+            ],
+          },
         }),
         { status: 201, headers: { 'Content-Type': 'application/json' } },
       );
@@ -131,6 +150,7 @@ describe('SupplierOrderModule (E2E)', () => {
         data: {
           type: 'instant',
           selected_offers: ['off_graph_123'],
+          payments: [{ type: 'balance', amount: '110.00', currency: 'USD' }],
           passengers: [
             {
               id: 'pas_adult_1',
@@ -185,7 +205,7 @@ describe('SupplierOrderModule (E2E)', () => {
 
   it('rejects an invalid traveler before the real provider order POST', async () => {
     const getOffer = jest.fn(async () => ({
-      data: { passengers: [{ id: 'pas_adult_1', type: 'adult' }] },
+      data: freshOffer('off_invalid_graph', [{ id: 'pas_adult_1', type: 'adult' }]),
     }));
     const cacheCheck = jest.fn().mockResolvedValue({ allowed: true, storeError: false });
     const post = jest.spyOn(global, 'fetch').mockImplementation(async () =>
