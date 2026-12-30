@@ -11,7 +11,59 @@ const { recoveryClock } =
     ? require('../../dist/payment-fulfillment/recovery-clock.js')
     : require('../../src/payment-fulfillment/recovery-clock');
 let offset = 0;
+let worker;
+let registry;
+let draining = false;
+process.once('fulfillment:ready', (service, timers) => {
+  worker = service;
+  registry = timers;
+});
+
+async function drain({ requestId, milliseconds, maxJobs, runId }) {
+  const fail = () => process.send({ requestId, failed: true });
+  if (
+    !worker ||
+    draining ||
+    runId !== process.env.FULFILLMENT_HARNESS_RUN_ID ||
+    !Number.isSafeInteger(milliseconds) ||
+    milliseconds < 0 ||
+    milliseconds > 86400000 ||
+    !Number.isSafeInteger(maxJobs) ||
+    maxJobs < 0 ||
+    maxJobs > 1000
+  )
+    return fail();
+  draining = true;
+  try {
+    // Take over automatic ticks only when this run opts into explicit stepping.
+    if (registry) {
+      registry.deleteInterval('fulfillment-reconciliation');
+      registry = undefined;
+    }
+    offset += milliseconds;
+    recoveryClock.now = () => new Date(Date.now() + offset);
+    const executedJobIds = [];
+    while (true) {
+      const job = await worker.nextRecoveryJob();
+      const nextDueAt = job ? (job.nextReconcileAt ?? recoveryClock.now()) : null;
+      const due = nextDueAt !== null && nextDueAt <= recoveryClock.now();
+      if (!due || executedJobIds.length >= maxJobs) {
+        process.send({ requestId, executedJobIds, nextDueAt, exceededBudget: due });
+        return;
+      }
+      const result = await worker.inspect(job.id);
+      if (result.outcome === 'busy' || result.outcome === 'inactive') return fail();
+      executedJobIds.push(job.id);
+    }
+  } catch {
+    fail();
+  } finally {
+    draining = false;
+  }
+}
+
 process.on('message', (command) => {
+  if (command?.type === 'drain') return void drain(command);
   if (Number.isSafeInteger(command) && command > 0 && command <= 86400000) {
     offset += command;
     recoveryClock.now = () => new Date(Date.now() + offset);

@@ -378,6 +378,12 @@ export async function startSupplierServer(
           'Provider rate limit exceeded',
           'rate_limit_error',
         );
+      } else if (fault?.outcome === 'PROCESSING') {
+        // A one-shot read fault must not change the order or its payment ledger.
+        sendJson(response, 200, responseData({
+          ...order.data,
+          payment_status: { awaiting_payment: true },
+        }));
       } else {
         sendJson(response, 200, responseData(order.data));
       }
