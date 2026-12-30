@@ -224,6 +224,34 @@ export class PaymentService {
       throw new ForbiddenException('You do not own this booking intent');
     }
 
+    // Replay only a completed request in this exact scope. New requests must
+    // still pass read-only validation before acquiring an idempotency lock.
+    const requestHash = this.idempotencyService.computeHash(dto);
+    const requestPath = '/api/bookings/payment/create';
+    const existingKey = await this.prisma.idempotencyKey?.findUnique({
+      where: { key: idempotencyKey },
+    });
+    const matchesRequest =
+      existingKey?.customerId === userId &&
+      existingKey.requestPath === requestPath &&
+      existingKey.requestHash === requestHash;
+    let pendingReplay: PaymentResponseDto | undefined;
+    if (matchesRequest && existingKey.responseBody != null) {
+      const replay: PaymentResponseDto = typeof existingKey.responseBody === 'string'
+        ? JSON.parse(existingKey.responseBody)
+        : existingKey.responseBody as unknown as PaymentResponseDto;
+      if (replay.status !== 'PENDING' || !replay.paymentId) return replay;
+      // A pending receipt can outlive the reservation. Only resume the same
+      // enrolled payment after creation, never dispatch a fresh attempt.
+      const payment = await this.prisma.payment.findUnique({
+        where: { id: replay.paymentId },
+        select: { bookingIntentId: true, fulfillmentWorkflowId: true, status: true },
+      });
+      if (!payment?.fulfillmentWorkflowId || payment.bookingIntentId !== dto.bookingIntentId ||
+          payment.status !== PaymentStatus.CREATED) return replay;
+      pendingReplay = replay;
+    }
+
     if (preflightIntent.status !== 'PENDING' && preflightIntent.status !== 'AWAITING_PAYMENT') {
       throw new BadRequestException('Booking intent is not in an allowed status for payment');
     }
@@ -250,9 +278,11 @@ export class PaymentService {
       }
     }
 
-    // Check enrollment: off-flag with existing enrollment continues to route durable/safe
+    // A legacy reservation already owns its attempt number and Stripe key.
+    // Only start a new workflow before the first attempt, regardless of rollout.
     const isEnrolled =
-      process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY === 'true' ||
+      (process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY === 'true' &&
+        preflightIntent.paymentAttemptCount === 0) ||
       Boolean(await this.prisma.fulfillmentWorkflow?.findUnique({
         where: { bookingIntentId: dto.bookingIntentId },
         select: { id: true },
@@ -266,15 +296,15 @@ export class PaymentService {
         userId,
         ipAddress,
         preflightIntent,
+        pendingReplay,
       );
     }
+    if (pendingReplay) return pendingReplay;
 
     let paymentIntent: Awaited<ReturnType<StripeService['createPaymentIntent']>> | undefined =
       undefined;
     let paymentRecord: unknown = null;
     try {
-      const requestHash = this.idempotencyService.computeHash(dto);
-      const requestPath = '/api/bookings/payment/create';
       let validatedAncillary: ValidatedAncillaryPayment | undefined;
       let recoveredReservation: PaymentReservation | undefined;
       let reuseAttemptNumber: number | undefined;
@@ -309,15 +339,7 @@ export class PaymentService {
           boundPayment.ancillarySelectionId === dto.ancillarySelectionId &&
           boundPayment.ancillarySelectionVersion === dto.ancillarySelectionVersion;
         if (!boundPaymentReplay) {
-          const existingKey = await this.prisma.idempotencyKey?.findUnique({
-            where: { key: idempotencyKey },
-          });
-          if (
-            existingKey &&
-            existingKey.requestHash === requestHash &&
-            existingKey.customerId === userId &&
-            existingKey.requestPath === requestPath
-          ) {
+          if (matchesRequest) {
             recoveredReservation = readPaymentReservation(existingKey.requestParams, dto);
           }
           if (recoveredReservation) {
@@ -505,6 +527,21 @@ export class PaymentService {
 
         if (!recoveredReservation && txIntent.paymentAttemptCount >= 2) {
           throw new BadRequestException('Payment attempts exhausted');
+        }
+
+        if (
+          txIntent.status === 'AWAITING_PAYMENT' &&
+          txIntent.paymentAttemptCount > 0 &&
+          !recoveredReservation &&
+          !reuseAttemptNumber
+        ) {
+          const previous = await tx.payment.findFirst({
+            where: { bookingIntentId: txIntent.id, attemptNumber: txIntent.paymentAttemptCount },
+            select: { status: true },
+          });
+          if (previous?.status !== PaymentStatus.FAILED) {
+            throw new ConflictException('Payment attempt already in progress');
+          }
         }
 
         const nextAttemptCount =
@@ -957,6 +994,7 @@ export class PaymentService {
       intentExpiresAt: Date | null;
       offerExpiresAt: Date | null;
     },
+    pendingReplay?: PaymentResponseDto,
   ): Promise<PaymentResponseDto> {
     if (!this.workflowRepository || !this.providerOperationService || !this.paymentGateway) {
       throw new InternalServerErrorException('Enrolled payment workflow dependencies unavailable');
@@ -1003,16 +1041,17 @@ export class PaymentService {
       }
     }
 
-    // 1. Check/acquire request idempotency key
-    const idempotency = await this.idempotencyService.acquireOrReplay(
-      idempotencyKey,
-      requestHash,
-      userId,
-      requestPath,
-    );
-
-    if (idempotency.status === 'replay') {
-      return JSON.parse(idempotency.responseBody);
+    // Completed pending receipts have already passed the scope and hash checks.
+    if (!pendingReplay) {
+      const idempotency = await this.idempotencyService.acquireOrReplay(
+        idempotencyKey,
+        requestHash,
+        userId,
+        requestPath,
+      );
+      if (idempotency.status === 'replay') {
+        return JSON.parse(idempotency.responseBody);
+      }
     }
 
     // 2. Acquire claim on durable workflow
@@ -1022,6 +1061,7 @@ export class PaymentService {
     });
 
     if (!acquiredClaim) {
+      if (pendingReplay) return pendingReplay;
       const existingWf = await this.prisma.fulfillmentWorkflow.findUnique({
         where: { bookingIntentId: dto.bookingIntentId },
         select: { id: true, bookingIntentId: true, currentPaymentId: true },
@@ -1161,6 +1201,7 @@ export class PaymentService {
 
       let stripeCustomerId = user.stripeCustomerId;
       if (!stripeCustomerId) {
+        if (pendingReplay) return pendingReplay;
         const customer = await this.stripeService.createCustomer(
           user.email,
           undefined,
@@ -1245,6 +1286,7 @@ export class PaymentService {
 
       // Finding 4 & 6: Derive allowed sequence (1 or 2) from durable state
       let targetAttemptNumber: 1 | 2 = 1;
+      if (pendingReplay && currentWf?.currentPaymentId !== pendingReplay.paymentId) return pendingReplay;
       if (currentWf?.currentPaymentId) {
         const priorPayment = await this.prisma.payment.findUnique({
           where: { id: currentWf.currentPaymentId },
@@ -1255,6 +1297,7 @@ export class PaymentService {
           },
         });
 
+        if (pendingReplay && priorPayment?.status !== PaymentStatus.CREATED) return pendingReplay;
         if (priorPayment) {
           if (
             priorPayment.attemptNumber === 1 &&
@@ -1354,6 +1397,7 @@ export class PaymentService {
         intentFingerprint,
       );
 
+      if (pendingReplay && (preparedAttempt || paymentId !== pendingReplay.paymentId)) return pendingReplay;
       // Only this transaction's own PREPARED dispatch may proceed without a replay lookup.
       if (preparedAttempt && (
         preparedAttempt.kind !== 'DISPATCH' ||
@@ -1414,6 +1458,7 @@ export class PaymentService {
 
       // Check if existing attempts / unfinished or confirmed operation exists (Finding 1 & 3: Port Replay)
       if (
+        pendingReplay ||
         hasExistingAttempts ||
         currentOperation?.status === 'PREPARED' ||
         currentOperation?.status === 'UNRESOLVED' ||

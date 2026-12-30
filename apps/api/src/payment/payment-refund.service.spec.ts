@@ -8,6 +8,7 @@ import { AuditService } from '@/audit/audit.service';
 import { RefundTransactionService } from '../refund/refund-transaction.service';
 import { RefundSettlementService } from '../refund-settlement/refund-settlement.service';
 import { PaymentRefundService } from './payment-refund.service';
+import { EnrolledCancellationRefundService } from './enrolled-cancellation-refund.service';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import {
   BookingEventPublisherService,
@@ -48,6 +49,7 @@ describe('PaymentRefundService', () => {
   const audit = { createLog: jest.fn() };
   const refundTransactionService = { reserveTransaction: jest.fn() };
   const refundSettlementService = { settleVerifiedOutcome: jest.fn() };
+  const enrolledRefunds = { handleEvent: jest.fn() };
   const publisher = {
     createContext: jest.fn(),
     publish: jest.fn(),
@@ -116,6 +118,7 @@ describe('PaymentRefundService', () => {
         { provide: AuditService, useValue: audit },
         { provide: RefundTransactionService, useValue: refundTransactionService },
         { provide: RefundSettlementService, useValue: refundSettlementService },
+        { provide: EnrolledCancellationRefundService, useValue: enrolledRefunds },
         { provide: BookingEventPublisherService, useValue: publisher },
         { provide: BookingLifecycleService, useValue: bookingLifecycleService },
       ],
@@ -684,6 +687,55 @@ describe('PaymentRefundService', () => {
   });
 
   describe('handleChargeRefunded webhook', () => {
+    it('settles explicit direct refunds separately from cancellation evidence on a shared charge', async () => {
+      prisma.payment.findUnique.mockResolvedValue({
+        id: 'payment-1',
+        stripePaymentIntentId: 'pi_1',
+        currency: 'usd',
+        fulfillmentWorkflowId: 'workflow-1',
+      });
+      prisma.refund.findMany.mockResolvedValue([
+        { id: 'admin', stripeRefundId: 're_admin', amount: 500, status: 'REFUND_PENDING' },
+        { id: 'old', stripeRefundId: 're_old', amount: 500, status: 'SUCCEEDED' },
+      ]);
+      enrolledRefunds.handleEvent.mockResolvedValue(true);
+      const item = { amount: 500, payment_intent: 'pi_1', status: 'succeeded' };
+      const cancellation = { ...item, id: 're_cancel' };
+      const event = {
+        id: 'evt_shared',
+        type: 'charge.refunded',
+        data: {
+          object: {
+            payment_intent: 'pi_1',
+            currency: 'usd',
+            refunds: { data: [{ ...item, id: 're_admin' }, cancellation, { ...item, id: 're_old' }] },
+          },
+        },
+      };
+
+      await service.handleChargeRefunded(event);
+
+      expect(prisma.refund.findMany).toHaveBeenCalledWith({
+        where: {
+          paymentId: 'payment-1',
+          cancellationRefundObligationId: null,
+          stripeRefundId: { in: ['re_admin', 're_cancel', 're_old'] },
+        },
+      });
+      expect(enrolledRefunds.handleEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'payment-1' }),
+        { ...event, data: { object: { ...event.data.object, refunds: { data: [cancellation] } } } },
+      );
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+      expect(refundSettlementService.settleVerifiedOutcome).toHaveBeenCalledTimes(1);
+      expect(refundSettlementService.settleVerifiedOutcome).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transactionId: 'admin',
+          outcome: expect.objectContaining({ providerReference: 're_admin' }),
+        }),
+      );
+    });
+
     it('settles verified outcome with WEBHOOK provenance for matching refund rows', async () => {
       prisma.payment.findUnique.mockResolvedValue({
         id: 'payment-1',

@@ -185,10 +185,6 @@ export class PaymentRefundService {
         return;
       }
 
-      if (payment.fulfillmentWorkflowId) {
-        if (!this.enrolledRefunds) throw new ConflictException('Refund workflow unavailable');
-        if (await this.enrolledRefunds.handleEvent(payment, event)) return;
-      }
       // Match specific Stripe refunds from the event to our REFUND_PENDING records
       const stripeRefunds = (charge.refunds as Record<string, unknown>)?.data as
         | Array<Record<string, unknown>>
@@ -203,17 +199,33 @@ export class PaymentRefundService {
         return;
       }
 
-      // Phase 1: match REFUND_PENDING rows that already have a known stripeRefundId.
-      const explicitMatches = await this.prisma.refund.findMany({
+      // A charge can contain both cancellation and unrelated refunds. Keep even
+      // settled direct IDs out of cancellation matching on cumulative deliveries.
+      const enrolled = !!payment.fulfillmentWorkflowId;
+      const known = await this.prisma.refund.findMany({
         where: {
           paymentId: payment.id,
-          status: 'REFUND_PENDING',
+          ...(enrolled ? { cancellationRefundObligationId: null } : { status: RefundStatus.REFUND_PENDING }),
           stripeRefundId: { in: stripeRefundIds },
         },
       });
 
-      const matchedStripeIds = new Set(explicitMatches.map((r) => r.stripeRefundId));
-      const unmatchedStripeIds = stripeRefundIds.filter((id) => !matchedStripeIds.has(id));
+      const matchedStripeIds = new Set(known.map((r) => r.stripeRefundId));
+      const explicitMatches = enrolled
+        ? known.filter((r) => r.status === RefundStatus.REFUND_PENDING)
+        : known;
+      const unmatched = stripeRefunds?.filter((r) => !matchedStripeIds.has(r.id as string)) ?? [];
+      let unmatchedStripeIds = unmatched.map((r) => r.id as string);
+      if (enrolled && unmatched.length) {
+        if (!this.enrolledRefunds) throw new ConflictException('Refund workflow unavailable');
+        const handled = await this.enrolledRefunds.handleEvent(payment, {
+          ...event,
+          data: { ...data, object: { ...charge, refunds: { data: unmatched } } },
+        });
+        // The journal owns unmatched cancellation evidence. Never late-bind
+        // those IDs, but still settle explicit direct refunds in the same event.
+        if (handled) unmatchedStripeIds = [];
+      }
 
       // Phase 2: for any Stripe IDs that had no explicit match, attempt to atomically
       // bind one null-ID REFUND_PENDING row per unmatched ID. We update exactly one

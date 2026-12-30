@@ -749,6 +749,47 @@ describe('PaymentService', () => {
       });
     });
 
+    it.each([true, false])('keeps a legacy attempt outside enrollment (same key: %s)', async (sameKey) => {
+      const previous = process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY;
+      process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY = 'true';
+      try {
+        const intent = {
+          id: dto.bookingIntentId,
+          userId,
+          status: 'AWAITING_PAYMENT',
+          paymentAttemptCount: 1,
+          confirmedPrice: 100,
+          currency: 'USD',
+        };
+        mockPrisma.bookingIntent.findUnique.mockResolvedValue(intent);
+        mockPrisma.$queryRaw.mockResolvedValue([intent]);
+        mockPrisma.fulfillmentWorkflow = { findUnique: jest.fn().mockResolvedValue(null) };
+        const payment = {
+          id: 'payment-123',
+          status: 'CREATED',
+          amount: 10000,
+          currency: 'usd',
+          attemptNumber: 1,
+          stripePaymentIntentId: 'pi_123',
+        };
+        mockPrisma.payment.findFirst.mockResolvedValueOnce(sameKey ? payment : null)
+          .mockResolvedValueOnce(payment);
+        const request = service.createPayment(dto, idempotencyKey, userId, ipAddress);
+        if (sameKey) {
+          await expect(request).resolves.toMatchObject({ paymentId: payment.id });
+          expect(mockStripe.createPaymentIntent.mock.calls[0][4]).toBe('key-123-stripe-intent');
+        } else {
+          await expect(request).rejects.toThrow(ConflictException);
+          expect(mockStripe.createPaymentIntent).not.toHaveBeenCalled();
+        }
+        expect(mockPrisma.$executeRaw).not.toHaveBeenCalled();
+        expect(mockPrisma.payment.create).not.toHaveBeenCalled();
+      } finally {
+        if (previous === undefined) delete process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY;
+        else process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY = previous;
+      }
+    });
+
     it('should skip booking intent count increment when payment already exists for the idempotency key', async () => {
       const mockPayment = {
         id: 'payment-123',
@@ -847,6 +888,43 @@ describe('PaymentService', () => {
     const idempotencyKey = 'key-preflight';
     const userId = 'user-owner';
     const ipAddress = '127.0.0.1';
+
+    it.each([
+      ['CONFIRMED', 'false'],
+      ['AWAITING_PAYMENT', 'true'],
+    ])('replays a scoped response before revalidating a %s booking', async (status, flag) => {
+      const previous = process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY;
+      process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY = flag;
+      try {
+        const response = { paymentId: 'payment-existing', clientSecret: '', status: 'PENDING' };
+        mockPrisma.bookingIntent.findUnique.mockResolvedValue({
+          id: dto.bookingIntentId,
+          userId,
+          status,
+          offerExpiresAt: new Date(0),
+          currentAncillarySelectionId: 'changed',
+        });
+        mockPrisma.idempotencyKey = {
+          findUnique: jest.fn().mockResolvedValue({
+            customerId: userId,
+            requestHash: 'mock-hash',
+            requestPath: '/api/bookings/payment/create',
+            responseBody: flag === 'true' ? response : JSON.stringify(response),
+          }),
+        };
+        const input = { ...dto, ancillarySelectionId: 'original', ancillarySelectionVersion: 1 };
+        await expect(service.createPayment(input, idempotencyKey, userId, ipAddress))
+          .resolves.toEqual(response);
+        mockIdempotency.computeHash.mockReturnValue('other-hash');
+        await expect(service.createPayment(dto, idempotencyKey, userId, ipAddress))
+          .rejects.toThrow(status === 'CONFIRMED' ? BadRequestException : GoneException);
+        expect(mockIdempotency.acquireOrReplay).not.toHaveBeenCalled();
+        expect(mockStripe.createPaymentIntent).not.toHaveBeenCalled();
+      } finally {
+        if (previous === undefined) delete process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY;
+        else process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY = previous;
+      }
+    });
 
     it('rejects with NotFoundException when booking intent does not exist before provider dispatch', async () => {
       mockPrisma.bookingIntent.findUnique.mockResolvedValueOnce(null);
@@ -1195,12 +1273,19 @@ describe('PaymentService', () => {
       expect(response.clientSecret).toBe('');
     });
 
-    it('Finding 3: verified ready replay through authoritative retrieval matching recorded PI identity', async () => {
+    it.each(['new key', 'same pending key'])('Finding 3: verified ready replay through authoritative retrieval matching recorded PI identity (%s)', async (mode) => {
       // First create succeeds
       const firstResponse = await enrolledService.createPayment(dto, idempotencyKey, userId, ipAddress);
       expect(firstResponse.status).toBe('CREATED');
 
-      // Second request with different idempotency key converges to verified ready replay
+      const replayKey = mode === 'same pending key' ? idempotencyKey : 'key-replay-2';
+      if (mode === 'same pending key') {
+        Object.assign(prismaFixture.idempotencyKeys.get(idempotencyKey)!, {
+          requestHash: mockIdempotency.computeHash(dto),
+          requestPath: '/api/bookings/payment/create',
+          responseBody: { status: 'PENDING', paymentId: firstResponse.paymentId, clientSecret: '' },
+        });
+      }
       prismaFixture.idempotencyKeys.set('key-replay-2', {
         id: 'key_id_replay_2',
         key: 'key-replay-2',
@@ -1239,8 +1324,9 @@ describe('PaymentService', () => {
         };
       });
 
-      const replayResponse = await enrolledService.createPayment(dto, 'key-replay-2', userId, ipAddress);
+      const replayResponse = await enrolledService.createPayment(dto, replayKey, userId, ipAddress);
 
+      expect(mockGateway.createPaymentIntent).toHaveBeenCalledTimes(1);
       expect(replayResponse.paymentId).toBe(firstResponse.paymentId);
       expect(replayResponse.clientSecret).toBe('pi_enrolled_123_secret_xyz');
       expect(replayResponse.status).toBe('CREATED');
