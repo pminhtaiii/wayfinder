@@ -1,27 +1,45 @@
-import { randomUUID } from 'crypto';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { CacheService } from '@/cache/cache.service';
 import { PrismaService } from '@/prisma/prisma.service';
 
+import {
+  type ReconciliationPassOutcome,
+  ProjectionPassState,
+  REDIS_COUNTER_PREFIX,
+  REDIS_LATENCY_PREFIX,
+  REDIS_LATEST_PASS_STATE_KEY,
+  REDIS_CONSECUTIVE_ERRORS_KEY,
+} from './projection-pass-state';
+import {
+  type BookingProjectionHealthSnapshot,
+  type ProjectionDurationStats,
+  readProjectionHealth,
+  computeDurationStats,
+} from './projection-health';
+export {
+  type ClusterPassState,
+  type ReconciliationPassOutcome,
+  REDIS_LATEST_PASS_STATE_KEY,
+  REDIS_CONSECUTIVE_ERRORS_KEY,
+  REDIS_LATEST_PASS_STATE_LOCK_KEY,
+  LATEST_PASS_STATE_LOCK_TTL_SECONDS,
+  LATEST_PASS_STATE_LOCK_HEARTBEAT_MS,
+} from './projection-pass-state';
+export type { BookingProjectionHealthSnapshot, ProjectionDurationStats } from './projection-health';
 export const BOOKING_PROJECTION_METRIC_NAMES = {
   EVENTS_TOTAL: 'booking_projection_events_total',
   DURATION_MS: 'booking_projection_duration_ms',
   RECONCILIATION_PASS_TOTAL: 'booking_projection_reconciliation_pass_total',
-  RECONCILIATION_STALE_FOUND_TOTAL:
-    'booking_projection_reconciliation_stale_found_total',
-  RECONCILIATION_REPAIRED_TOTAL:
-    'booking_projection_reconciliation_repaired_total',
+  RECONCILIATION_STALE_FOUND_TOTAL: 'booking_projection_reconciliation_stale_found_total',
+  RECONCILIATION_REPAIRED_TOTAL: 'booking_projection_reconciliation_repaired_total',
   RECONCILIATION_FAILED_TOTAL: 'booking_projection_reconciliation_failed_total',
-  RECONCILIATION_SKIPPED_TOTAL:
-    'booking_projection_reconciliation_skipped_total',
-  RECONCILIATION_CURRENT_TOTAL:
-    'booking_projection_reconciliation_current_total',
+  RECONCILIATION_SKIPPED_TOTAL: 'booking_projection_reconciliation_skipped_total',
+  RECONCILIATION_CURRENT_TOTAL: 'booking_projection_reconciliation_current_total',
   RECONCILIATION_DURATION_MS: 'booking_projection_reconciliation_duration_ms',
   FAILURE_TOTAL: 'booking_projection_failure_total',
 } as const;
 
 export type ProjectionMetricStatus = 'SUCCESS' | 'ERROR' | 'STALE_IGNORED';
-export type ReconciliationPassOutcome = 'SUCCESS' | 'ERROR';
 export type ProjectionErrorType =
   | 'HYDRATION_FAILED'
   | 'EXTRACTION_FAILED'
@@ -29,49 +47,6 @@ export type ProjectionErrorType =
   | 'INVALID_EVENT'
   | 'DATABASE_ERROR'
   | 'UNKNOWN';
-
-export interface ClusterPassState {
-  outcome: ReconciliationPassOutcome;
-  consecutiveErrors: number;
-  timestamp: number;
-}
-
-export interface ProjectionDurationStats {
-  count: number;
-  min: number;
-  max: number;
-  avg: number;
-  p50: number;
-  p90: number;
-  p95: number;
-  p99: number;
-}
-
-export interface BookingProjectionHealthSnapshot {
-  status: 'ok' | 'degraded';
-  dependencies: {
-    database: 'up' | 'down';
-    redis: 'up' | 'down';
-  };
-  metrics: {
-    reconciliation: {
-      passes: {
-        success: number;
-        error: number;
-      };
-      candidates: {
-        staleFound: number;
-        repaired: number;
-        failed: number;
-        skipped: number;
-        current: number;
-      };
-      duration: ProjectionDurationStats;
-    };
-    failures: Record<string, number>;
-    events: Record<string, number>;
-  };
-}
 
 const VALID_STATUSES: Set<string> = new Set<ProjectionMetricStatus>([
   'SUCCESS',
@@ -82,34 +57,20 @@ const VALID_STATUSES: Set<string> = new Set<ProjectionMetricStatus>([
 const VALID_RECONCILIATION_OUTCOMES: Set<ReconciliationPassOutcome> =
   new Set<ReconciliationPassOutcome>(['SUCCESS', 'ERROR']);
 
-const VALID_ERROR_TYPES: Set<ProjectionErrorType> =
-  new Set<ProjectionErrorType>([
-    'HYDRATION_FAILED',
-    'EXTRACTION_FAILED',
-    'UNEXPECTED_ERROR',
-    'INVALID_EVENT',
-    'DATABASE_ERROR',
-    'UNKNOWN',
-  ]);
+const VALID_ERROR_TYPES: Set<ProjectionErrorType> = new Set<ProjectionErrorType>([
+  'HYDRATION_FAILED',
+  'EXTRACTION_FAILED',
+  'UNEXPECTED_ERROR',
+  'INVALID_EVENT',
+  'DATABASE_ERROR',
+  'UNKNOWN',
+]);
 
 const MAX_COUNTER_ENTRIES = 100;
 const MAX_DURATION_SAMPLES = 1000;
-const REDIS_COUNTER_PREFIX = 'metrics:booking_projection:counter:';
-const REDIS_LATENCY_PREFIX = 'metrics:booking_projection:latency:';
-export const REDIS_LATEST_PASS_STATE_KEY =
-  'metrics:booking_projection:latest_pass_state';
-export const REDIS_CONSECUTIVE_ERRORS_KEY =
-  'metrics:booking_projection:consecutive_errors';
-export const REDIS_LATEST_PASS_STATE_LOCK_KEY =
-  `${REDIS_LATEST_PASS_STATE_KEY}:lock`;
-export const LATEST_PASS_STATE_LOCK_TTL_SECONDS = 30;
-export const LATEST_PASS_STATE_LOCK_HEARTBEAT_MS = 10_000;
-const LATEST_PASS_STATE_LOCK_MAX_WAIT_MS = 1000;
-const LATEST_PASS_STATE_LOCK_RETRY_DELAY_MS = 5;
 
 // Disallowed patterns in metric labels to avoid PII, booking IDs, user IDs or high cardinality
-const UNSAFE_LABEL_PATTERN =
-  /(?:@|bk_|usr_|uuid|[0-9a-f]{8}-[0-9a-f]{4}|[0-9a-f]{16})/i;
+const UNSAFE_LABEL_PATTERN = /(?:@|bk_|usr_|uuid|[0-9a-f]{8}-[0-9a-f]{4}|[0-9a-f]{16})/i;
 const SAFE_EVENT_NAME_PATTERN = /^booking\.[a-z0-9_.-]+$/i;
 
 @Injectable()
@@ -117,10 +78,7 @@ export class BookingProjectionMetrics {
   private readonly logger = new Logger(BookingProjectionMetrics.name);
   private readonly counters = new Map<string, number>();
   private readonly durationSamples: number[] = [];
-  private readonly reconciliationPassCounters = new Map<
-    ReconciliationPassOutcome,
-    number
-  >();
+  private readonly reconciliationPassCounters = new Map<ReconciliationPassOutcome, number>();
   private readonly failureCounters = new Map<ProjectionErrorType, number>();
   private readonly reconciliationDurationSamples: number[] = [];
   private reconciliationStaleFoundTotal = 0;
@@ -131,12 +89,14 @@ export class BookingProjectionMetrics {
 
   private lastPassOutcome?: ReconciliationPassOutcome;
   private consecutivePassErrors = 0;
-  private latestPassStateUpdateTail: Promise<void> = Promise.resolve();
+  private readonly passState: ProjectionPassState;
 
   constructor(
     @Optional() private readonly cacheService?: CacheService,
     @Optional() private readonly prisma?: PrismaService,
-  ) {}
+  ) {
+    this.passState = new ProjectionPassState(this.logger, cacheService);
+  }
 
   getLastPassOutcome(): ReconciliationPassOutcome | undefined {
     return this.lastPassOutcome;
@@ -151,10 +111,7 @@ export class BookingProjectionMetrics {
       return 'booking.unknown';
     }
     const trimmed = eventName.trim().toLowerCase();
-    if (
-      UNSAFE_LABEL_PATTERN.test(trimmed) ||
-      !SAFE_EVENT_NAME_PATTERN.test(trimmed)
-    ) {
+    if (UNSAFE_LABEL_PATTERN.test(trimmed) || !SAFE_EVENT_NAME_PATTERN.test(trimmed)) {
       return 'booking.unknown';
     }
     return trimmed;
@@ -167,9 +124,7 @@ export class BookingProjectionMetrics {
     return 'ERROR';
   }
 
-  private sanitizeReconciliationOutcome(
-    outcome: string,
-  ): ReconciliationPassOutcome {
+  private sanitizeReconciliationOutcome(outcome: string): ReconciliationPassOutcome {
     if (!outcome || typeof outcome !== 'string') {
       return 'ERROR';
     }
@@ -177,9 +132,7 @@ export class BookingProjectionMetrics {
     if (UNSAFE_LABEL_PATTERN.test(trimmed)) {
       return 'ERROR';
     }
-    if (
-      VALID_RECONCILIATION_OUTCOMES.has(trimmed as ReconciliationPassOutcome)
-    ) {
+    if (VALID_RECONCILIATION_OUTCOMES.has(trimmed as ReconciliationPassOutcome)) {
       return trimmed as ReconciliationPassOutcome;
     }
     return 'ERROR';
@@ -278,7 +231,10 @@ export class BookingProjectionMetrics {
       const sanitizedEvent = this.sanitizeEventName(eventName);
       let total = 0;
       for (const validStatus of VALID_STATUSES) {
-        total += this.counters.get(this.makeCounterKey(sanitizedEvent, validStatus as ProjectionMetricStatus)) ?? 0;
+        total +=
+          this.counters.get(
+            this.makeCounterKey(sanitizedEvent, validStatus as ProjectionMetricStatus),
+          ) ?? 0;
       }
       return total;
     }
@@ -313,165 +269,8 @@ export class BookingProjectionMetrics {
     return [...this.durationSamples];
   }
 
-  private calculatePercentile(sorted: number[], percentile: number): number {
-    if (sorted.length === 0) return 0;
-    const index = Math.ceil((percentile / 100) * sorted.length) - 1;
-    return sorted[Math.max(0, Math.min(sorted.length - 1, index))];
-  }
-
-  private computeDurationStats(samples: number[]): ProjectionDurationStats {
-    if (samples.length === 0) {
-      return {
-        count: 0,
-        p50: 0,
-        p90: 0,
-        p95: 0,
-        p99: 0,
-        min: 0,
-        max: 0,
-        avg: 0,
-      };
-    }
-
-    const sorted = [...samples].sort((a, b) => a - b);
-    const sum = sorted.reduce((acc, val) => acc + val, 0);
-
-    return {
-      count: sorted.length,
-      p50: this.calculatePercentile(sorted, 50),
-      p90: this.calculatePercentile(sorted, 90),
-      p95: this.calculatePercentile(sorted, 95),
-      p99: this.calculatePercentile(sorted, 99),
-      min: sorted[0],
-      max: sorted[sorted.length - 1],
-      avg: Math.round((sum / sorted.length) * 100) / 100,
-    };
-  }
-
   getDurationStats(): ProjectionDurationStats {
-    return this.computeDurationStats(this.durationSamples);
-  }
-
-  private async acquireLatestPassStateRedisLock(): Promise<() => Promise<void>> {
-    if (!this.cacheService) {
-      return async () => undefined;
-    }
-
-    const ownerToken = randomUUID();
-    const deadline = Date.now() + LATEST_PASS_STATE_LOCK_MAX_WAIT_MS;
-    let acquired = false;
-
-    while (Date.now() < deadline) {
-      acquired = await this.cacheService.acquireLock(
-        REDIS_LATEST_PASS_STATE_LOCK_KEY,
-        ownerToken,
-        LATEST_PASS_STATE_LOCK_TTL_SECONDS,
-      );
-      if (acquired) {
-        break;
-      }
-
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, LATEST_PASS_STATE_LOCK_RETRY_DELAY_MS);
-      });
-    }
-
-    if (!acquired) {
-      throw new Error('Timed out acquiring latest pass state lock');
-    }
-
-    let renewalTimer: NodeJS.Timeout | null = setInterval(() => {
-      this.cacheService
-        ?.renewLock(
-          REDIS_LATEST_PASS_STATE_LOCK_KEY,
-          ownerToken,
-          LATEST_PASS_STATE_LOCK_TTL_SECONDS,
-        )
-        .catch((err: unknown) => {
-          const errMsg = err instanceof Error ? err.message : String(err);
-          this.logger.warn(`Failed to renew latest pass state lock: ${errMsg}`);
-        });
-    }, LATEST_PASS_STATE_LOCK_HEARTBEAT_MS);
-    renewalTimer.unref();
-
-    return async (): Promise<void> => {
-      if (renewalTimer) {
-        clearInterval(renewalTimer);
-        renewalTimer = null;
-      }
-      try {
-        const released = await this.cacheService?.releaseLock(
-          REDIS_LATEST_PASS_STATE_LOCK_KEY,
-          ownerToken,
-        );
-        if (released === false) {
-          this.logger.warn(
-            `Latest pass state lock was lost before release for owner ${ownerToken}`,
-          );
-        }
-      } catch (err: unknown) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`Failed to release latest pass state lock: ${errMsg}`);
-      }
-    };
-  }
-
-  private async persistLatestPassState(
-    outcome: ReconciliationPassOutcome,
-    amount: number,
-    passTimestamp: number,
-  ): Promise<void> {
-    if (!this.cacheService) {
-      return;
-    }
-
-    const previousUpdate = this.latestPassStateUpdateTail;
-    let releaseLocalUpdate: (() => void) | undefined;
-    this.latestPassStateUpdateTail = new Promise<void>((resolve) => {
-      releaseLocalUpdate = resolve;
-    });
-    await previousUpdate;
-
-    let releaseRedisLock: (() => Promise<void>) | undefined;
-    try {
-      releaseRedisLock = await this.acquireLatestPassStateRedisLock();
-      const existing = await this.cacheService.get(REDIS_LATEST_PASS_STATE_KEY);
-      if (existing) {
-        try {
-          const parsed = JSON.parse(existing) as ClusterPassState;
-          if (parsed.timestamp && parsed.timestamp > passTimestamp) {
-            return;
-          }
-        } catch {
-          // Unparseable existing state can be safely replaced by a valid state.
-        }
-      }
-
-      let consecutiveErrors = 0;
-      if (outcome === 'SUCCESS') {
-        await this.cacheService.del(REDIS_CONSECUTIVE_ERRORS_KEY);
-      } else {
-        consecutiveErrors = await this.cacheService.incrby(
-          REDIS_CONSECUTIVE_ERRORS_KEY,
-          amount,
-        );
-      }
-
-      const state: ClusterPassState = {
-        outcome,
-        consecutiveErrors,
-        timestamp: passTimestamp,
-      };
-      await this.cacheService.set(
-        REDIS_LATEST_PASS_STATE_KEY,
-        JSON.stringify(state),
-      );
-    } finally {
-      if (releaseRedisLock) {
-        await releaseRedisLock();
-      }
-      releaseLocalUpdate?.();
-    }
+    return computeDurationStats(this.durationSamples);
   }
 
   async incrementReconciliationPassTotal(
@@ -499,13 +298,11 @@ export class BookingProjectionMetrics {
         );
       } catch (err: unknown) {
         const errMsg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(
-          `Failed to sync reconciliation pass counter to cache: ${errMsg}`,
-        );
+        this.logger.warn(`Failed to sync reconciliation pass counter to cache: ${errMsg}`);
       }
 
       try {
-        await this.persistLatestPassState(outcome, amount, passTimestamp);
+        await this.passState.persistLatestPassState(outcome, amount, passTimestamp);
       } catch (err: unknown) {
         const errMsg = err instanceof Error ? err.message : String(err);
         this.logger.warn(`Failed to sync latest pass state to cache: ${errMsg}`);
@@ -629,13 +426,10 @@ export class BookingProjectionMetrics {
   }
 
   getReconciliationDurationStats(): ProjectionDurationStats {
-    return this.computeDurationStats(this.reconciliationDurationSamples);
+    return computeDurationStats(this.reconciliationDurationSamples);
   }
 
-  incrementFailureTotal(
-    errorType: ProjectionErrorType | string,
-    amount = 1,
-  ): void {
+  incrementFailureTotal(errorType: ProjectionErrorType | string, amount = 1): void {
     const sanitized = this.sanitizeErrorType(errorType);
     const current = this.failureCounters.get(sanitized) ?? 0;
     this.failureCounters.set(sanitized, current + amount);
@@ -662,177 +456,12 @@ export class BookingProjectionMetrics {
     return total;
   }
 
-  async getHealthSnapshot(): Promise<BookingProjectionHealthSnapshot> {
-    let dbStatus: 'up' | 'down' = 'up';
-    if (this.prisma) {
-      try {
-        await this.prisma.$transaction(
-          async (tx) => {
-            await tx.$executeRawUnsafe('SET LOCAL statement_timeout = 500');
-            await tx.$queryRaw`SELECT 1`;
-          },
-          {
-            maxWait: 500,
-            timeout: 500,
-          },
-        );
-      } catch (err: unknown) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        this.logger.error(`Database health check failed in projection metrics: ${errMsg}`);
-        dbStatus = 'down';
-      }
-    }
-
-    let redisStatus: 'up' | 'down' = 'up';
-    if (this.cacheService) {
-      try {
-        redisStatus = await this.cacheService.checkHealth();
-      } catch (err: unknown) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`Redis health check failed in projection metrics: ${errMsg}`);
-        redisStatus = 'down';
-      }
-    }
-
-    let passSuccess = this.getReconciliationPassTotal('SUCCESS');
-    let passError = this.getReconciliationPassTotal('ERROR');
-    let staleFound = this.reconciliationStaleFoundTotal;
-    let repaired = this.reconciliationRepairedTotal;
-    let failed = this.reconciliationFailedTotal;
-    let skipped = this.reconciliationSkippedTotal;
-    let current = this.reconciliationCurrentTotal;
-
-    const failures: Record<string, number> = {};
-    for (const [key, value] of this.failureCounters.entries()) {
-      failures[key] = value;
-    }
-
-    const events: Record<string, number> = this.getAllEventTotals();
-
-    if (this.cacheService && redisStatus === 'up') {
-      try {
-        const counterKeys = await this.cacheService.keys(`${REDIS_COUNTER_PREFIX}*`);
-        for (const key of counterKeys) {
-          const val = await this.cacheService.get(key);
-          if (val === null) continue;
-          const num = parseInt(val, 10) || 0;
-          const subKey = key.slice(REDIS_COUNTER_PREFIX.length);
-
-          if (subKey === 'reconciliation:pass:success') {
-            passSuccess = Math.max(passSuccess, num);
-          } else if (subKey === 'reconciliation:pass:error') {
-            passError = Math.max(passError, num);
-          } else if (subKey === 'reconciliation:stale_found') {
-            staleFound = Math.max(staleFound, num);
-          } else if (subKey === 'reconciliation:repaired') {
-            repaired = Math.max(repaired, num);
-          } else if (subKey === 'reconciliation:failed') {
-            failed = Math.max(failed, num);
-          } else if (subKey === 'reconciliation:skipped') {
-            skipped = Math.max(skipped, num);
-          } else if (subKey === 'reconciliation:current') {
-            current = Math.max(current, num);
-          } else if (subKey.startsWith('failure:')) {
-            const errorType = subKey.slice('failure:'.length);
-            failures[errorType] = Math.max(failures[errorType] ?? 0, num);
-          } else if (subKey.startsWith('events:')) {
-            const eventKey = subKey.slice('events:'.length);
-            events[eventKey] = Math.max(events[eventKey] ?? 0, num);
-          }
-        }
-      } catch (err: unknown) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`Failed to merge distributed counters from cache: ${errMsg}`);
-      }
-    }
-
-    let durationStats = this.getReconciliationDurationStats();
-    if (this.cacheService && redisStatus === 'up') {
-      try {
-        const rawSamples = await this.cacheService.lrange(
-          `${REDIS_LATENCY_PREFIX}reconciliation_duration_ms`,
-          0,
-          -1,
-        );
-        if (rawSamples && rawSamples.length > 0) {
-          const samples = rawSamples.map((s) => parseInt(s, 10)).filter((n) => !isNaN(n));
-          if (samples.length > 0) {
-            durationStats = this.computeDurationStats(samples);
-          }
-        }
-      } catch (err: unknown) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`Failed to read reconciliation duration from cache: ${errMsg}`);
-      }
-    }
-
-    let effectiveOutcome = this.lastPassOutcome;
-    let effectiveConsecutiveErrors = this.consecutivePassErrors;
-    if (this.cacheService && redisStatus === 'up') {
-      try {
-        const [rawState, rawConsecutive] = await Promise.all([
-          this.cacheService.get(REDIS_LATEST_PASS_STATE_KEY),
-          this.cacheService.get(REDIS_CONSECUTIVE_ERRORS_KEY),
-        ]);
-        if (rawState) {
-          try {
-            const parsed = JSON.parse(rawState) as ClusterPassState;
-            if (parsed && parsed.outcome) {
-              effectiveOutcome = parsed.outcome;
-              effectiveConsecutiveErrors = parsed.consecutiveErrors ?? 0;
-            }
-          } catch {
-            // unparseable state
-          }
-        }
-        if (rawConsecutive !== null && rawConsecutive !== undefined) {
-          const parsedConsecutive = parseInt(rawConsecutive, 10);
-          if (!isNaN(parsedConsecutive)) {
-            effectiveConsecutiveErrors = parsedConsecutive;
-          }
-        }
-        if (effectiveOutcome === 'SUCCESS') {
-          effectiveConsecutiveErrors = 0;
-        }
-      } catch (err: unknown) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`Failed to read cluster pass state from cache: ${errMsg}`);
-      }
-    }
-
-    const isDegraded =
-      dbStatus === 'down' ||
-      redisStatus === 'down' ||
-      effectiveConsecutiveErrors >= 3 ||
-      effectiveOutcome === 'ERROR';
-
-    return {
-      status: isDegraded ? 'degraded' : 'ok',
-      dependencies: {
-        database: dbStatus,
-        redis: redisStatus,
-      },
-      metrics: {
-        reconciliation: {
-          passes: {
-            success: passSuccess,
-            error: passError,
-          },
-          candidates: {
-            staleFound,
-            repaired,
-            failed,
-            skipped,
-            current,
-          },
-          duration: durationStats,
-        },
-        failures,
-        events,
-      },
-    };
+  getFailureTotals(): Record<string, number> {
+    return Object.fromEntries(this.failureCounters);
   }
-
+  async getHealthSnapshot(): Promise<BookingProjectionHealthSnapshot> {
+    return readProjectionHealth(this, this.logger, this.cacheService, this.prisma);
+  }
   resetLocal(): void {
     this.counters.clear();
     this.durationSamples.length = 0;

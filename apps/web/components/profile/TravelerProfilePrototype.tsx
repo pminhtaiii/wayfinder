@@ -3,9 +3,20 @@
 import { FormEvent, useMemo, useState } from 'react';
 import styles from '../../app/prototype/profile/profile-prototype.module.css';
 
-type ProfileSection = 'identity' | 'contact' | 'travelDocument' | 'preferences';
+import {
+  type ProfileSection,
+  type SelectOption,
+  sectionLabels,
+  sectionDescriptions,
+  titleOptions,
+  genderOptions,
+  documentOptions,
+  seatOptions,
+  classOptions,
+  getMaskedPassport,
+} from './profile-fields';
+
 type SaveState = 'idle' | 'saved' | 'conflict';
-type SelectOption = { value: string; label: string };
 
 type ProfileDraft = {
   identity: {
@@ -61,42 +72,6 @@ const initialDraft: ProfileDraft = {
   },
 };
 
-const sectionLabels: Record<ProfileSection, string> = {
-  identity: 'Identity',
-  contact: 'Contact details',
-  travelDocument: 'Travel document',
-  preferences: 'Travel preferences',
-};
-
-const sectionDescriptions: Record<ProfileSection, string> = {
-  identity: 'Use your name exactly as it appears on your travel document.',
-  contact: 'We only use these details for booking updates and support.',
-  travelDocument: 'Stored securely and only used when a booking requires it.',
-  preferences: 'Optional defaults that make future searches faster.',
-};
-
-const titleOptions: SelectOption[] = [
-  { value: '', label: 'Select a title' },
-  { value: 'mr', label: 'Mr' },
-  { value: 'ms', label: 'Ms' },
-  { value: 'mrs', label: 'Mrs' },
-  { value: 'mx', label: 'Mx' },
-];
-
-const genderOptions: SelectOption[] = [
-  { value: '', label: 'Select a gender' },
-  { value: 'female', label: 'Female' },
-  { value: 'male', label: 'Male' },
-  { value: 'non-binary', label: 'Non-binary' },
-  { value: 'prefer-not-to-say', label: 'Prefer not to say' },
-];
-
-const documentOptions: SelectOption[] = [
-  { value: '', label: 'Select a document' },
-  { value: 'passport', label: 'Passport' },
-  { value: 'national-id', label: 'National ID' },
-];
-
 const countryOptions: SelectOption[] = [
   { value: '', label: 'Select a country' },
   { value: 'VN', label: 'Vietnam' },
@@ -112,19 +87,6 @@ const phoneCountryOptions: SelectOption[] = [
   { value: '+1', label: 'US +1' },
 ];
 
-const seatOptions: SelectOption[] = [
-  { value: '', label: 'No preference' },
-  { value: 'window', label: 'Window' },
-  { value: 'aisle', label: 'Aisle' },
-];
-
-const classOptions: SelectOption[] = [
-  { value: '', label: 'No preference' },
-  { value: 'economy', label: 'Economy' },
-  { value: 'premium-economy', label: 'Premium economy' },
-  { value: 'business', label: 'Business' },
-];
-
 function getSectionStatus(values: Record<string, string>): 'complete' | 'attention' {
   return Object.values(values).every((value: string) => value.trim().length > 0)
     ? 'complete'
@@ -133,14 +95,6 @@ function getSectionStatus(values: Record<string, string>): 'complete' | 'attenti
 
 function getSectionStatusLabel(status: 'complete' | 'attention'): string {
   return status === 'complete' ? 'Complete' : 'Needs attention';
-}
-
-function getMaskedPassport(passportNumber: string): string {
-  if (!passportNumber) {
-    return 'Not added';
-  }
-
-  return `•••• ${passportNumber.slice(-4)}`;
 }
 
 export function TravelerProfilePrototype(): JSX.Element {

@@ -1,8 +1,6 @@
-import { completionTime } from '@/booking-management/airport-time';
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -19,13 +17,9 @@ import {
 import { PrismaService } from '@/prisma/prisma.service';
 import { FlightSnapshot, PassengerSnapshot } from '@shared/booking-types';
 import {
-  BookingCreatedEvent,
   BookingConfirmedEvent,
   BookingFailedEvent,
-  BookingCompletedEvent,
   BookingRecoveryResolvedEvent,
-  BookingCancellationPendingEvent,
-  BookingCancelledEvent,
   BookingRefundUpdatedEvent,
   BookingEventPublisherService,
   PublishableEvent,
@@ -33,6 +27,9 @@ import {
 } from '@/domain-events';
 import { BookingPipelineOutcome, BookingWithRelations } from './booking-lifecycle.types';
 
+import { createBooking } from './create-booking';
+import { checkAndCompleteBooking } from './complete-booking';
+import { claimCancellation, cancelBooking } from './cancellation-transitions';
 type CapturedPayment = { paymentId: string; bookingIntentId: string; userId: string };
 
 function isTransactionEventContext(
@@ -69,67 +66,9 @@ function resolveTxAndContext(
   };
 }
 
-function isSnapshotRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function hasOptionalStringField(record: Record<string, unknown>, field: string): boolean {
-  return record[field] === undefined || typeof record[field] === 'string';
-}
-
-function hasOptionalOrderField(record: Record<string, unknown>, field: string): boolean {
-  const value = record[field];
-  return value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 0);
-}
-
-function isSnapshotAirport(value: unknown): boolean {
-  if (!isSnapshotRecord(value)) return false;
-  return (
-    typeof value.iataCode === 'string' &&
-    typeof value.name === 'string' &&
-    typeof value.city === 'string' &&
-    hasOptionalStringField(value, 'terminal') &&
-    hasOptionalStringField(value, 'gate')
-  );
-}
-
-function isSnapshotSegment(value: unknown): boolean {
-  if (!isSnapshotRecord(value) || !isSnapshotRecord(value.airline)) return false;
-  return (
-    typeof value.flightNumber === 'string' &&
-    typeof value.departureAt === 'string' &&
-    typeof value.arrivalAt === 'string' &&
-    typeof value.duration === 'string' &&
-    typeof value.airline.name === 'string' &&
-    typeof value.airline.iataCode === 'string' &&
-    hasOptionalStringField(value.airline, 'logoUrl') &&
-    isSnapshotAirport(value.departureAirport) &&
-    isSnapshotAirport(value.arrivalAirport) &&
-    hasOptionalStringField(value, 'aircraftType') &&
-    hasOptionalStringField(value, 'supplierSegmentId') &&
-    hasOptionalOrderField(value, 'sliceOrder') &&
-    hasOptionalOrderField(value, 'segmentOrder') &&
-    hasOptionalOrderField(value, 'globalOrder')
-  );
-}
-
-function isNeutralFlightSnapshot(value: unknown): value is FlightSnapshot {
-  if (!isSnapshotRecord(value) || !Array.isArray(value.segments) || value.segments.length === 0) {
-    return false;
-  }
-  return (
-    typeof value.totalDuration === 'string' &&
-    typeof value.cabinClass === 'string' &&
-    typeof value.stops === 'number' &&
-    Number.isInteger(value.stops) &&
-    value.stops >= 0 &&
-    hasOptionalStringField(value, 'baggageAllowance') &&
-    hasOptionalStringField(value, 'fareClass') &&
-    value.segments.every(isSnapshotSegment)
-  );
-}
-
-export const ALLOWED_REFUND_SOURCE_STATUSES: Partial<Record<BookingStatus, readonly BookingStatus[]>> = {
+export const ALLOWED_REFUND_SOURCE_STATUSES: Partial<
+  Record<BookingStatus, readonly BookingStatus[]>
+> = {
   [BookingStatus.CANCELLED_AND_REFUNDED]: [
     BookingStatus.CANCELLED_PENDING_REFUND,
     BookingStatus.REFUND_FAILED_NEEDS_ATTENTION,
@@ -195,145 +134,16 @@ export class BookingLifecycleService {
     context?: TransactionEventContext,
     flightSnapshot?: FlightSnapshot,
   ): Promise<Booking> {
-    const client = context ? context.tx : this.prisma;
-
-    const intent = await client.bookingIntent.findUnique({
-      where: { id: bookingIntentId },
-    });
-    if (!intent) {
-      throw new NotFoundException('Booking intent not found');
-    }
-    if (intent.userId !== userId) {
-      throw new ForbiddenException('You do not own this booking intent');
-    }
-
-    const existingByIntent = await client.booking.findUnique({
-      where: { bookingIntentId },
-    });
-    if (existingByIntent) {
-      if (existingByIntent.userId !== userId) {
-        throw new ForbiddenException('You do not own this booking');
-      }
-      if (existingByIntent.id !== bookingId) {
-        const existingById = await client.booking.findUnique({
-          where: { id: bookingId },
-        });
-        if (existingById && existingById.bookingIntentId !== bookingIntentId) {
-          throw new BadRequestException(
-            'Booking ID is already associated with a different booking intent',
-          );
-        }
-      }
-      if (!existingByIntent.paymentId && paymentId) {
-        return await client.booking.update({
-          where: { id: existingByIntent.id },
-          data: { paymentId },
-        });
-      }
-      return existingByIntent;
-    }
-
-    const existingById = await client.booking.findUnique({
-      where: { id: bookingId },
-    });
-    if (existingById) {
-      if (existingById.userId !== userId) {
-        throw new ForbiddenException('You do not own this booking');
-      }
-      if (existingById.bookingIntentId !== bookingIntentId) {
-        throw new BadRequestException(
-          'Booking ID is already associated with a different booking intent',
-        );
-      }
-      if (!existingById.paymentId && paymentId) {
-        return await client.booking.update({
-          where: { id: existingById.id },
-          data: { paymentId },
-        });
-      }
-      return existingById;
-    }
-
-    const snapshotToStore =
-      flightSnapshot ??
-      (isNeutralFlightSnapshot(intent.rawOfferSnapshot)
-        ? intent.rawOfferSnapshot
-        : undefined);
-
-    let created: Booking;
-    try {
-      created = await client.booking.create({
-        data: {
-          id: bookingId,
-          userId,
-          bookingIntentId,
-          totalAmount: intent.confirmedPrice.toString(),
-          currency: intent.currency,
-          status: BookingStatus.PROCESSING,
-          paymentId: paymentId || null,
-          ...(snapshotToStore
-            ? { flightSnapshot: snapshotToStore as unknown as Prisma.InputJsonValue }
-            : {}),
-          version: 1,
-        },
-      });
-    } catch (e: unknown) {
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-        const fallbackById = await this.prisma.booking.findUnique({
-          where: { id: bookingId },
-        });
-        if (fallbackById) {
-          if (fallbackById.userId !== userId) {
-            throw new ForbiddenException('You do not own this booking');
-          }
-          if (fallbackById.bookingIntentId !== bookingIntentId) {
-            throw new BadRequestException(
-              'Booking ID is already associated with a different booking intent',
-            );
-          }
-          if (!fallbackById.paymentId && paymentId) {
-            return await this.prisma.booking.update({
-              where: { id: fallbackById.id },
-              data: { paymentId },
-            });
-          }
-          return fallbackById;
-        }
-
-        const fallbackByIntent = await this.prisma.booking.findUnique({
-          where: { bookingIntentId },
-        });
-        if (fallbackByIntent) {
-          if (fallbackByIntent.userId !== userId) {
-            throw new ForbiddenException('You do not own this booking');
-          }
-          if (!fallbackByIntent.paymentId && paymentId) {
-            return await this.prisma.booking.update({
-              where: { id: fallbackByIntent.id },
-              data: { paymentId },
-            });
-          }
-          return fallbackByIntent;
-        }
-      }
-      throw e;
-    }
-
-    const createdEvent = new BookingCreatedEvent({
-      bookingId: created.id,
-      eventId: randomUUID(),
-      sourceVersion: created.version ?? 1,
-      status: created.status,
-      timestamp: new Date(),
-    });
-
-    if (context) {
-      context.events.push(createdEvent);
-    } else {
-      await this.publisher.publish([createdEvent]);
-    }
-
-    return created;
+    return createBooking(
+      this.prisma,
+      this.publisher,
+      userId,
+      bookingId,
+      bookingIntentId,
+      paymentId,
+      context,
+      flightSnapshot,
+    );
   }
 
   async updateToConfirmed(
@@ -386,12 +196,15 @@ export class BookingLifecycleService {
         throw new NotFoundException('Booking not found');
       }
 
-      if (captured && updateResult.count === 0 && (
-        booking.userId !== captured.userId ||
-        booking.bookingIntentId !== captured.bookingIntentId ||
-        booking.paymentId !== captured.paymentId ||
-        (booking.status !== BookingStatus.CONFIRMED && booking.status !== BookingStatus.COMPLETED)
-      )) {
+      if (
+        captured &&
+        updateResult.count === 0 &&
+        (booking.userId !== captured.userId ||
+          booking.bookingIntentId !== captured.bookingIntentId ||
+          booking.paymentId !== captured.paymentId ||
+          (booking.status !== BookingStatus.CONFIRMED &&
+            booking.status !== BookingStatus.COMPLETED))
+      ) {
         throw new ConflictException('Booking does not match the captured payment');
       }
 
@@ -553,177 +366,7 @@ export class BookingLifecycleService {
     bookingOrId: BookingWithRelations | string,
     context?: TransactionEventContext,
   ): Promise<BookingWithRelations> {
-    let booking: BookingWithRelations;
-    if (typeof bookingOrId === 'string') {
-      const client = context?.tx ?? this.prisma;
-      const found = await client.booking.findUnique({
-        where: { id: bookingOrId },
-        include: {
-          payment: {
-            include: {
-              ancillarySelection: {
-                include: {
-                  seatSelections: true,
-                  baggageSelections: true,
-                },
-              },
-            },
-          },
-          bookingIntent: {
-            include: {
-              passengers: true,
-            },
-          },
-          activeDisruptionRevision: {
-            include: {
-              segments: { orderBy: { globalOrder: 'asc' } },
-              notificationOutbox: true,
-            },
-          },
-          itineraryRevisions: {
-            orderBy: { version: 'desc' },
-            take: 1,
-            include: { segments: { orderBy: { globalOrder: 'asc' } } },
-          },
-        },
-      });
-      if (!found) {
-        throw new NotFoundException(`Booking ${bookingOrId} not found`);
-      }
-      booking = found;
-    } else {
-      booking = bookingOrId;
-    }
-
-    const now = new Date();
-    if (booking.status !== BookingStatus.CONFIRMED) return booking;
-    const targetTime = await completionTime(context?.tx ?? this.prisma, booking);
-    if (targetTime && targetTime <= now) {
-      try {
-        const localEvents: PublishableEvent[] = [];
-        const eventSink: PublishableEvent[] = context ? context.events : localEvents;
-
-        const executeUpdate = async (tx: Prisma.TransactionClient): Promise<boolean> => {
-          // Re-fetch the booking inside transaction to make it safe and atomic
-          const dbBooking = await tx.booking.findUnique({
-            where: { id: booking.id },
-            select: {
-              status: true,
-              disruptionStatus: true,
-              activeDisruptionRevisionId: true,
-              currentFinalArrivalAt: true,
-              departureAt: true,
-              flightSnapshot: true,
-              version: true,
-            },
-          });
-
-          if (!dbBooking || dbBooking.status !== BookingStatus.CONFIRMED) {
-            return false;
-          }
-
-          const dbTargetTime = await completionTime(tx, dbBooking);
-          if (!dbTargetTime || dbTargetTime > now) {
-            return false;
-          }
-
-          const hasActiveDisruption =
-            dbBooking.disruptionStatus === DisruptionStatus.DETECTED ||
-            dbBooking.disruptionStatus === DisruptionStatus.ACKNOWLEDGED;
-
-          const updateData: Prisma.BookingUpdateInput = {
-            status: BookingStatus.COMPLETED,
-            version: { increment: 1 },
-          };
-
-          if (hasActiveDisruption) {
-            updateData.disruptionStatus = DisruptionStatus.RESOLVED;
-            updateData.disruptionResolvedReason = 'DEPARTURE_PASSED';
-            updateData.disruptionResolvedAt = now;
-            updateData.disruptionResolvedByType = DisruptionActorType.SYSTEM;
-          }
-
-          // Guard against concurrent status or date changes by including status and date checks in the update filter
-          const updated = await tx.booking.updateMany({
-            where: {
-              id: booking.id,
-              status: BookingStatus.CONFIRMED,
-              currentFinalArrivalAt: dbBooking.currentFinalArrivalAt,
-              departureAt: dbBooking.departureAt,
-            },
-            data: updateData,
-          });
-
-          if (updated.count === 0) {
-            return false;
-          }
-
-          if (hasActiveDisruption) {
-            await tx.disruptionAuditEvent.create({
-              data: {
-                bookingId: booking.id,
-                revisionId: dbBooking.activeDisruptionRevisionId,
-                action: 'DEPARTURE_RESOLVED',
-                fromStatus: dbBooking.disruptionStatus,
-                toStatus: DisruptionStatus.RESOLVED,
-                actorType: DisruptionActorType.SYSTEM,
-                actorId: null,
-                correlationId: `passed-${booking.id}-${now.getTime()}`,
-                traceId: `passed-${booking.id}-${now.getTime()}`,
-                createdAt: now,
-              },
-            });
-          }
-
-          const committedVersion = (dbBooking.version ?? 1) + 1;
-          eventSink.push(
-            new BookingCompletedEvent({
-              bookingId: booking.id,
-              eventId: randomUUID(),
-              sourceVersion: committedVersion,
-              status: BookingStatus.COMPLETED,
-              timestamp: now,
-            }),
-          );
-
-          return true;
-        };
-
-        let didUpdate = false;
-        if (context) {
-          didUpdate = await executeUpdate(context.tx);
-        } else {
-          didUpdate = await this.prisma.$transaction(async (tx) => {
-            return executeUpdate(tx);
-          });
-          if (didUpdate && localEvents.length > 0) {
-            await this.publisher.publish(localEvents);
-          }
-        }
-
-        // Sync local object fields only if transaction successfully updated the record
-        if (didUpdate) {
-          booking.status = BookingStatus.COMPLETED;
-          booking.version = (booking.version ?? 1) + 1;
-          if (
-            booking.disruptionStatus === DisruptionStatus.DETECTED ||
-            booking.disruptionStatus === DisruptionStatus.ACKNOWLEDGED
-          ) {
-            booking.disruptionStatus = DisruptionStatus.RESOLVED;
-            booking.disruptionResolvedReason = 'DEPARTURE_PASSED';
-            booking.disruptionResolvedAt = now;
-            booking.disruptionResolvedByType = DisruptionActorType.SYSTEM;
-          }
-        }
-      } catch (error: unknown) {
-        const err = error instanceof Error ? error : new Error(String(error));
-        this.logger.error(
-          `Failed to update booking ${booking.id} to COMPLETED: ${err.message}`,
-          err.stack,
-        );
-      }
-    }
-    return booking;
+    return checkAndCompleteBooking(this.prisma, this.publisher, this.logger, bookingOrId, context);
   }
 
   async completeBooking(
@@ -742,56 +385,9 @@ export class BookingLifecycleService {
   ): Promise<{ count: number }> {
     const { tx: resolvedTx, context: resolvedContext } = resolveTxAndContext(tx, context);
 
-    return this.executeMutation(resolvedContext, resolvedTx, async (client, events) => {
-      // 1. Attempt business status transition to CANCELLATION_PENDING
-      const transitionResult = await client.booking.updateMany({
-        where: {
-          id: bookingId,
-          userId,
-          status: { in: [BookingStatus.CONFIRMED, BookingStatus.COMPLETED] },
-        },
-        data: {
-          status: BookingStatus.CANCELLATION_PENDING,
-          version: { increment: 1 },
-        },
-      });
-
-      if (transitionResult.count > 0) {
-        const booking = await client.booking.findUnique({
-          where: { id: bookingId },
-          select: { version: true, status: true },
-        });
-
-        events.push(
-          new BookingCancellationPendingEvent({
-            bookingId,
-            eventId: randomUUID(),
-            sourceVersion: booking?.version ?? 1,
-            status: BookingStatus.CANCELLATION_PENDING,
-            timestamp: new Date(),
-          }),
-        );
-
-        return { count: transitionResult.count };
-      }
-
-      // 2. Attempt refreshing stale CANCELLATION_PENDING lease
-      // Invariant: If already CANCELLATION_PENDING (refreshing stale lease),
-      // do NOT increment version and do NOT emit event!
-      const refreshResult = await client.booking.updateMany({
-        where: {
-          id: bookingId,
-          userId,
-          status: BookingStatus.CANCELLATION_PENDING,
-          updatedAt: { lte: staleThreshold },
-        },
-        data: {
-          status: BookingStatus.CANCELLATION_PENDING,
-        },
-      });
-
-      return { count: refreshResult.count };
-    });
+    return this.executeMutation(resolvedContext, resolvedTx, (client, events) =>
+      claimCancellation(client, events, bookingId, userId, staleThreshold),
+    );
   }
 
   async cancelBooking(
@@ -812,77 +408,16 @@ export class BookingLifecycleService {
   }> {
     const { tx: resolvedTx, context: resolvedContext } = resolveTxAndContext(tx, context);
 
-    return this.executeMutation(resolvedContext, resolvedTx, async (client, events) => {
-      const dbBooking = await client.booking.findUnique({
-        where: { id: bookingId },
-        select: {
-          status: true,
-          disruptionStatus: true,
-          activeDisruptionRevisionId: true,
-          version: true,
-        },
-      });
-
-      if (!dbBooking || dbBooking.status !== BookingStatus.CANCELLATION_PENDING) {
-        return {
-          count: 0,
-          hasActiveDisruption: false,
-          activeDisruptionRevisionId: null,
-          previousDisruptionStatus: null,
-        };
-      }
-
-      const hasActiveDisruption =
-        dbBooking.disruptionStatus === DisruptionStatus.DETECTED ||
-        dbBooking.disruptionStatus === DisruptionStatus.ACKNOWLEDGED;
-
-      const updateData: Prisma.BookingUpdateInput = {
-        status: cancellationStatus,
-        airlineRefundAmount: refundAmount,
-        customerRefundAmount: refundAmount,
-        version: { increment: 1 },
-      };
-
-      if (hasActiveDisruption) {
-        updateData.disruptionStatus = DisruptionStatus.RESOLVED;
-        updateData.disruptionResolvedReason = 'BOOKING_CANCELLED';
-        updateData.disruptionResolvedAt = new Date();
-        updateData.disruptionResolvedByType =
-          disruptionResolution?.resolvedByType ?? DisruptionActorType.TRAVELLER;
-        if (disruptionResolution?.resolvedById) {
-          updateData.disruptionResolvedById = disruptionResolution.resolvedById;
-        }
-      }
-
-      const result = await client.booking.updateMany({
-        where: { id: bookingId, status: BookingStatus.CANCELLATION_PENDING },
-        data: updateData,
-      });
-
-      if (result.count > 0) {
-        const updated = await client.booking.findUnique({
-          where: { id: bookingId },
-          select: { version: true },
-        });
-
-        events.push(
-          new BookingCancelledEvent({
-            bookingId,
-            eventId: randomUUID(),
-            sourceVersion: updated?.version ?? (dbBooking.version ?? 1) + 1,
-            status: cancellationStatus,
-            timestamp: new Date(),
-          }),
-        );
-      }
-
-      return {
-        count: result.count,
-        hasActiveDisruption,
-        activeDisruptionRevisionId: dbBooking.activeDisruptionRevisionId,
-        previousDisruptionStatus: dbBooking.disruptionStatus,
-      };
-    });
+    return this.executeMutation(resolvedContext, resolvedTx, (client, events) =>
+      cancelBooking(
+        client,
+        events,
+        bookingId,
+        cancellationStatus,
+        refundAmount,
+        disruptionResolution,
+      ),
+    );
   }
 
   /**
@@ -1007,14 +542,15 @@ export class BookingLifecycleService {
 
       if (outcome === 'CONFIRMED') {
         updateResult = await client.booking.updateMany({
-          where: { id: bookingId, status: { in: [BookingStatus.PROCESSING, BookingStatus.FAILED] } },
+          where: {
+            id: bookingId,
+            status: { in: [BookingStatus.PROCESSING, BookingStatus.FAILED] },
+          },
           data: {
             status: BookingStatus.CONFIRMED,
             failureReason: null,
             ...(details?.pnrReference ? { pnrReference: details.pnrReference } : {}),
-            ...(details?.supplierOrderId
-              ? { supplierOrderId: details.supplierOrderId }
-              : {}),
+            ...(details?.supplierOrderId ? { supplierOrderId: details.supplierOrderId } : {}),
             ...(details?.flightSnapshot
               ? { flightSnapshot: details.flightSnapshot as unknown as Prisma.InputJsonValue }
               : {}),

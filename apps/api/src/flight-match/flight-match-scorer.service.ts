@@ -1,21 +1,14 @@
 import { Injectable } from '@nestjs/common';
-
 import {
   BASE_WEIGHTS,
   calculateMedian,
   clamp,
   compareObjectiveTiers,
-  determineSignal,
-  formatHour,
   getCabinAdjacency,
   getMatchLevel,
   getPriceSensitivityMultiplier,
-  type HourWindow,
-  hourDistanceToWindow,
-  isHourInWindow,
   round6,
   roundHalfAwayFromZero,
-  SCHEDULE_SHOULDER_HOURS,
   SCORING_POLICY_VERSION,
 } from './flight-match.policy';
 import type {
@@ -23,70 +16,27 @@ import type {
   ConstraintViolation,
   DimensionScore,
   FlightMatchInput,
-  MatchLevel,
   ScoredOffer,
   ScoringPreferences,
 } from './flight-match.types';
+import {
+  EMPTY_SET,
+  CABIN_ADJACENCY_MAPPINGS,
+  DimensionScorer,
+  normalizeAirlineCodes,
+  hasPreferredAirline,
+  calcScheduleScore,
+  calcBaggageScore,
+} from './dimension-scorer';
 
-const AIRLINE_CODE_PATTERN = /^[A-Z0-9]{2,3}$/;
-const NORMALIZED_AIRLINE_CODES = new WeakMap<readonly unknown[], readonly string[]>();
-const EMPTY_SET: ReadonlySet<string> = new Set<string>();
 const EMPTY_BREAKDOWN: readonly [] = [];
-const EMPTY_OBJECT: Readonly<Record<string, unknown>> = Object.freeze({});
 const ELIGIBLE_RESULT = Object.freeze({
   eligible: true as const,
   violations: [] as const,
 });
 
-type MedianComparison = 'below' | 'at' | 'above';
-type PriceMedianExplanationKey =
-  | 'match.price.below_median'
-  | 'match.price.at_median'
-  | 'match.price.above_median';
-type DurationMedianExplanationKey =
-  | 'match.duration.below_median'
-  | 'match.duration.at_median'
-  | 'match.duration.above_median';
-
-const MEDIAN_EXPLANATION_KEYS: Readonly<{
-  PRICE: Readonly<Record<MedianComparison, PriceMedianExplanationKey>>;
-  DURATION: Readonly<Record<MedianComparison, DurationMedianExplanationKey>>;
-}> = {
-  PRICE: {
-    below: 'match.price.below_median',
-    at: 'match.price.at_median',
-    above: 'match.price.above_median',
-  },
-  DURATION: {
-    below: 'match.duration.below_median',
-    at: 'match.duration.at_median',
-    above: 'match.duration.above_median',
-  },
-};
-
-const CABIN_ADJACENCY_MAPPINGS = {
-  exact: { subScore: 1.0, key: 'match.cabin.exact' as const },
-  adjacent: { subScore: 0.5, key: 'match.cabin.adjacent' as const },
-  mismatch: { subScore: 0.0, key: 'match.cabin.mismatch' as const },
-} as const;
-
-const SCHEDULE_CONFIG = {
-  DEPARTURE_SCHEDULE: {
-    weight: BASE_WEIGHTS.DEPARTURE_SCHEDULE,
-    inWindowKey: 'match.departure.in_window' as const,
-    nearWindowKey: 'match.departure.near_window' as const,
-    outsideWindowKey: 'match.departure.outside_window' as const,
-  },
-  ARRIVAL_SCHEDULE: {
-    weight: BASE_WEIGHTS.ARRIVAL_SCHEDULE,
-    inWindowKey: 'match.arrival.in_window' as const,
-    nearWindowKey: 'match.arrival.near_window' as const,
-    outsideWindowKey: 'match.arrival.outside_window' as const,
-  },
-} as const;
-
 @Injectable()
-export class FlightMatchScorerService {
+export class FlightMatchScorerService extends DimensionScorer {
   checkEligibility(
     offer: FlightMatchInput,
     preferences: ScoringPreferences,
@@ -105,13 +55,15 @@ export class FlightMatchScorerService {
     }
 
     const carriers = normalizeAirlineCodes(offer.carrierCodes);
-    let violations: Array<{
-      constraint: 'BLACKLISTED_AIRLINE';
-      explanation: {
-        key: 'constraint.airline.blacklisted';
-        params: { airline: string };
-      };
-    }> | undefined;
+    let violations:
+      | Array<{
+          constraint: 'BLACKLISTED_AIRLINE';
+          explanation: {
+            key: 'constraint.airline.blacklisted';
+            params: { airline: string };
+          };
+        }>
+      | undefined;
 
     for (let i = 0; i < carriers.length; i++) {
       const airline = carriers[i];
@@ -221,13 +173,21 @@ export class FlightMatchScorerService {
       const hasMaxStops = maxStopsPref !== null && maxStopsPref !== undefined;
       const firstStops = eligibleOffers[0].stops;
       const firstStopsScore = hasMaxStops
-        ? round6(firstStops <= (maxStopsPref as number) ? 1.0 : clamp(1 - 0.5 * (firstStops - (maxStopsPref as number)), 0, 1))
+        ? round6(
+            firstStops <= (maxStopsPref as number)
+              ? 1.0
+              : clamp(1 - 0.5 * (firstStops - (maxStopsPref as number)), 0, 1),
+          )
         : round6(clamp(1 - 0.5 * (firstStops - minStops), 0, 1));
       let stopsZeroVariance = true;
       for (let i = 1; i < nEligible; i++) {
         const stops = eligibleOffers[i].stops;
         const score = hasMaxStops
-          ? round6(stops <= (maxStopsPref as number) ? 1.0 : clamp(1 - 0.5 * (stops - (maxStopsPref as number)), 0, 1))
+          ? round6(
+              stops <= (maxStopsPref as number)
+                ? 1.0
+                : clamp(1 - 0.5 * (stops - (maxStopsPref as number)), 0, 1),
+            )
           : round6(clamp(1 - 0.5 * (stops - minStops), 0, 1));
         if (score !== firstStopsScore) {
           stopsZeroVariance = false;
@@ -270,10 +230,15 @@ export class FlightMatchScorerService {
       if (!applyZeroVariance) {
         airlineActive = true;
       } else {
-        const firstScore = hasPreferredAirline(eligibleOffers[0].carrierCodes, preferredSet) ? 1.0 : 0.5;
+        const firstScore = hasPreferredAirline(eligibleOffers[0].carrierCodes, preferredSet)
+          ? 1.0
+          : 0.5;
         let zeroVar = true;
         for (let i = 1; i < nEligible; i++) {
-          if ((hasPreferredAirline(eligibleOffers[i].carrierCodes, preferredSet) ? 1.0 : 0.5) !== firstScore) {
+          if (
+            (hasPreferredAirline(eligibleOffers[i].carrierCodes, preferredSet) ? 1.0 : 0.5) !==
+            firstScore
+          ) {
             zeroVar = false;
             break;
           }
@@ -306,10 +271,15 @@ export class FlightMatchScorerService {
       if (!applyZeroVariance) {
         cabinActive = true;
       } else {
-        const firstScore = CABIN_ADJACENCY_MAPPINGS[getCabinAdjacency(classPref, eligibleOffers[0].cabinClass)].subScore;
+        const firstScore =
+          CABIN_ADJACENCY_MAPPINGS[getCabinAdjacency(classPref, eligibleOffers[0].cabinClass)]
+            .subScore;
         let zeroVar = true;
         for (let i = 1; i < nEligible; i++) {
-          if (CABIN_ADJACENCY_MAPPINGS[getCabinAdjacency(classPref, eligibleOffers[i].cabinClass)].subScore !== firstScore) {
+          if (
+            CABIN_ADJACENCY_MAPPINGS[getCabinAdjacency(classPref, eligibleOffers[i].cabinClass)]
+              .subScore !== firstScore
+          ) {
             zeroVar = false;
             break;
           }
@@ -327,7 +297,9 @@ export class FlightMatchScorerService {
         const firstScore = calcScheduleScore(eligibleOffers[0].outboundDepartureHour, depWindow);
         let zeroVar = true;
         for (let i = 1; i < nEligible; i++) {
-          if (calcScheduleScore(eligibleOffers[i].outboundDepartureHour, depWindow) !== firstScore) {
+          if (
+            calcScheduleScore(eligibleOffers[i].outboundDepartureHour, depWindow) !== firstScore
+          ) {
             zeroVar = false;
             break;
           }
@@ -382,13 +354,13 @@ export class FlightMatchScorerService {
 
     const currentSum = round6(
       priceWeight +
-      airlineWeight +
-      arrivalWeight +
-      stopsWeight +
-      cabinWeight +
-      departureWeight +
-      baggageWeight +
-      durationWeight,
+        airlineWeight +
+        arrivalWeight +
+        stopsWeight +
+        cabinWeight +
+        departureWeight +
+        baggageWeight +
+        durationWeight,
     );
     const remainder = round6(1.0 - currentSum);
 
@@ -556,12 +528,31 @@ export class FlightMatchScorerService {
         continue;
       }
 
-      const scorePrice = this.scorePrice(offer, medianPrice, preferences, activeWeights.PRICE, priceMultiplier);
-      const scoreAirline = this.scoreAirline(offer, preferences, activeWeights.AIRLINE, preferredSet);
-      const scoreArrivalSchedule = this.scoreArrivalSchedule(offer, preferences, activeWeights.ARRIVAL_SCHEDULE);
+      const scorePrice = this.scorePrice(
+        offer,
+        medianPrice,
+        preferences,
+        activeWeights.PRICE,
+        priceMultiplier,
+      );
+      const scoreAirline = this.scoreAirline(
+        offer,
+        preferences,
+        activeWeights.AIRLINE,
+        preferredSet,
+      );
+      const scoreArrivalSchedule = this.scoreArrivalSchedule(
+        offer,
+        preferences,
+        activeWeights.ARRIVAL_SCHEDULE,
+      );
       const scoreStops = this.scoreStops(offer, preferences, minStops, activeWeights.STOPS);
       const scoreCabin = this.scoreCabin(offer, preferences, activeWeights.CABIN);
-      const scoreDepartureSchedule = this.scoreDepartureSchedule(offer, preferences, activeWeights.DEPARTURE_SCHEDULE);
+      const scoreDepartureSchedule = this.scoreDepartureSchedule(
+        offer,
+        preferences,
+        activeWeights.DEPARTURE_SCHEDULE,
+      );
       const scoreBaggage = this.scoreBaggage(offer, preferences, activeWeights.BAGGAGE);
       const scoreDuration = this.scoreDuration(offer, medianDuration, activeWeights.DURATION);
 
@@ -623,409 +614,4 @@ export class FlightMatchScorerService {
 
     return scoredOffers;
   }
-
-  computeContribution(subScore: number, effectiveWeight: number): number {
-    return round6(subScore * effectiveWeight);
-  }
-
-  computeFinalScore(breakdown: readonly DimensionScore[]): number {
-    let sum = 0;
-    for (let i = 0; i < breakdown.length; i++) {
-      sum += breakdown[i].contribution;
-    }
-    return clamp(roundHalfAwayFromZero(round6(sum * 100)), 0, 100);
-  }
-
-  getMatchLevel(score: number): MatchLevel {
-    return getMatchLevel(score);
-  }
-
-  computeScoreResult(breakdown: readonly DimensionScore[]): {
-    score: number;
-    matchLevel: MatchLevel;
-  } {
-    const score = this.computeFinalScore(breakdown);
-    return {
-      score,
-      matchLevel: this.getMatchLevel(score),
-    };
-  }
-
-  scorePrice(
-    offer: FlightMatchInput,
-    medianPrice: number,
-    preferences: ScoringPreferences,
-    effectiveWeight: number = BASE_WEIGHTS.PRICE,
-    precomputedMultiplier?: number,
-  ): DimensionScore {
-    const mult = precomputedMultiplier ?? getPriceSensitivityMultiplier(preferences.priceSensitivity);
-    const denom = Math.max(medianPrice, 0.01);
-    const diffRatio = (medianPrice - offer.price) / denom;
-    const score = round6(
-      clamp(
-        0.5 + 0.5 * mult * diffRatio,
-        0,
-        1,
-      ),
-    );
-
-    return {
-      dimension: 'PRICE',
-      score,
-      weight: effectiveWeight,
-      contribution: this.computeContribution(score, effectiveWeight),
-      signal: determineSignal(score),
-      explanation: {
-        key: getComparisonExplanationKey('PRICE', offer.price, medianPrice),
-        params: {
-          percentDiff: round6(diffRatio * 100) || 0,
-        },
-      },
-    };
-  }
-
-  scoreStops(
-    offer: FlightMatchInput,
-    preferences: ScoringPreferences,
-    minStops: number,
-    effectiveWeight: number = BASE_WEIGHTS.STOPS,
-  ): DimensionScore {
-    if (preferences.maxStops !== null && preferences.maxStops !== undefined) {
-      const maxStops = preferences.maxStops;
-      const subScore =
-        offer.stops <= maxStops
-          ? 1.0
-          : clamp(1 - 0.5 * (offer.stops - maxStops), 0, 1);
-      const score = round6(subScore);
-      const explanation =
-        offer.stops <= maxStops
-          ? {
-              key: 'match.stops.within_preference' as const,
-              params: { stops: offer.stops, maxStops },
-            }
-          : {
-              key: 'match.stops.exceeds_preference' as const,
-              params: { stops: offer.stops, maxStops },
-            };
-
-      return {
-        dimension: 'STOPS',
-        score,
-        weight: effectiveWeight,
-        contribution: this.computeContribution(score, effectiveWeight),
-        signal: determineSignal(score),
-        explanation,
-      };
-    }
-
-    const subScore = clamp(1 - 0.5 * (offer.stops - minStops), 0, 1);
-    const score = round6(subScore);
-
-    return {
-      dimension: 'STOPS',
-      score,
-      weight: effectiveWeight,
-      contribution: this.computeContribution(score, effectiveWeight),
-      signal: determineSignal(score),
-      explanation: {
-        key: 'match.stops.relative',
-        params: { stops: offer.stops, minStops },
-      },
-    };
-  }
-
-  scoreAirline(
-    offer: FlightMatchInput,
-    preferences: ScoringPreferences,
-    effectiveWeight: number = BASE_WEIGHTS.AIRLINE,
-    precomputedPreferredSet?: ReadonlySet<string>,
-  ): DimensionScore {
-    const preferredSet =
-      precomputedPreferredSet ??
-      (preferences.preferredAirlines && preferences.preferredAirlines.length > 0
-        ? new Set(normalizeAirlineCodes(preferences.preferredAirlines))
-        : EMPTY_SET);
-    if (preferredSet.size > 0) {
-      const offerCarriers = normalizeAirlineCodes(offer.carrierCodes ?? []);
-      for (let i = 0; i < offerCarriers.length; i++) {
-        const carrier = offerCarriers[i];
-        if (preferredSet.has(carrier)) {
-          const score = 1.0;
-          return {
-            dimension: 'AIRLINE',
-            score,
-            weight: effectiveWeight,
-            contribution: this.computeContribution(score, effectiveWeight),
-            signal: 'POSITIVE',
-            explanation: {
-              key: 'match.airline.preferred',
-              params: { airline: carrier },
-            },
-          };
-        }
-      }
-    }
-
-    const score = 0.5;
-    return {
-      dimension: 'AIRLINE',
-      score,
-      weight: effectiveWeight,
-      contribution: this.computeContribution(score, effectiveWeight),
-      signal: 'NEUTRAL',
-      explanation: {
-        key: 'match.airline.neutral',
-        params: EMPTY_OBJECT,
-      },
-    };
-  }
-
-  scoreCabin(
-    offer: FlightMatchInput,
-    preferences: ScoringPreferences,
-    effectiveWeight: number = BASE_WEIGHTS.CABIN,
-  ): DimensionScore {
-    const adjacency = getCabinAdjacency(preferences.classPreference ?? '', offer.cabinClass);
-    const { subScore, key: explanationKey } = CABIN_ADJACENCY_MAPPINGS[adjacency];
-    const score = subScore;
-
-    return {
-      dimension: 'CABIN',
-      score,
-      weight: effectiveWeight,
-      contribution: this.computeContribution(score, effectiveWeight),
-      signal: score === 1.0 ? 'POSITIVE' : score === 0.5 ? 'NEUTRAL' : 'NEGATIVE',
-      explanation: {
-        key: explanationKey,
-        params: {
-          expected: preferences.classPreference ?? undefined,
-          actual: offer.cabinClass,
-        },
-      },
-    };
-  }
-
-  scoreDepartureSchedule(
-    offer: FlightMatchInput,
-    preferences: ScoringPreferences,
-    effectiveWeight: number = BASE_WEIGHTS.DEPARTURE_SCHEDULE,
-  ): DimensionScore {
-    return this.scoreScheduleWindow(
-      'DEPARTURE_SCHEDULE',
-      offer.outboundDepartureHour,
-      preferences.preferredDepartureWindow,
-      effectiveWeight,
-    );
-  }
-
-  scoreArrivalSchedule(
-    offer: FlightMatchInput,
-    preferences: ScoringPreferences,
-    effectiveWeight: number = BASE_WEIGHTS.ARRIVAL_SCHEDULE,
-  ): DimensionScore {
-    return this.scoreScheduleWindow(
-      'ARRIVAL_SCHEDULE',
-      offer.outboundArrivalHour,
-      preferences.preferredArrivalWindow,
-      effectiveWeight,
-    );
-  }
-
-  scoreBaggage(
-    offer: FlightMatchInput,
-    preferences: ScoringPreferences,
-    effectiveWeight: number = BASE_WEIGHTS.BAGGAGE,
-  ): DimensionScore {
-    let subScore: number;
-    let explanationKey:
-      | 'match.baggage.checked_included'
-      | 'match.baggage.checked_missing'
-      | 'match.baggage.not_required';
-    let params: { checkedBags: number; required: boolean };
-
-    if (preferences.requiresCheckedBaggage === true) {
-      const hasBags = offer.hasCheckedBaggage === true;
-      subScore = hasBags ? 1.0 : 0.0;
-      explanationKey = hasBags
-        ? 'match.baggage.checked_included'
-        : 'match.baggage.checked_missing';
-      params = { checkedBags: hasBags ? 1 : 0, required: true };
-    } else {
-      subScore = preferences.requiresCheckedBaggage === false ? 1.0 : 0.5;
-      explanationKey = 'match.baggage.not_required';
-      params = { checkedBags: offer.hasCheckedBaggage ? 1 : 0, required: false };
-    }
-
-    const score = subScore;
-    return {
-      dimension: 'BAGGAGE',
-      score,
-      weight: effectiveWeight,
-      contribution: this.computeContribution(score, effectiveWeight),
-      signal: score === 1.0 ? 'POSITIVE' : score === 0.5 ? 'NEUTRAL' : 'NEGATIVE',
-      explanation: {
-        key: explanationKey,
-        params,
-      },
-    };
-  }
-
-  private scoreScheduleWindow(
-    dimension: 'DEPARTURE_SCHEDULE' | 'ARRIVAL_SCHEDULE',
-    hour: number,
-    window: Readonly<{ start: number; end: number }> | null | undefined,
-    effectiveWeight: number = SCHEDULE_CONFIG[dimension].weight,
-  ): DimensionScore {
-    const config = SCHEDULE_CONFIG[dimension];
-    const formattedTime = formatHour(hour);
-
-    if (!window) {
-      const score = 0.5;
-      return {
-        dimension,
-        score,
-        weight: effectiveWeight,
-        contribution: this.computeContribution(score, effectiveWeight),
-        signal: 'NEUTRAL',
-        explanation: {
-          key: config.nearWindowKey,
-          params: { time: formattedTime },
-        },
-      };
-    }
-
-    let subScore: number;
-    let explanationKey:
-      | typeof config.inWindowKey
-      | typeof config.nearWindowKey
-      | typeof config.outsideWindowKey;
-
-    if (isHourInWindow(hour, window)) {
-      subScore = 1.0;
-      explanationKey = config.inWindowKey;
-    } else {
-      const hourDistance = hourDistanceToWindow(hour, window);
-      subScore = clamp(1 - hourDistance / SCHEDULE_SHOULDER_HOURS, 0, 1);
-      explanationKey = subScore >= 0.5 ? config.nearWindowKey : config.outsideWindowKey;
-    }
-
-    const score = round6(subScore);
-    return {
-      dimension,
-      score,
-      weight: effectiveWeight,
-      contribution: this.computeContribution(score, effectiveWeight),
-      signal: determineSignal(score),
-      explanation: {
-        key: explanationKey,
-        params: {
-          time: formattedTime,
-          windowStart: window.start,
-          windowEnd: window.end,
-        },
-      },
-    };
-  }
-
-  scoreDuration(
-    offer: FlightMatchInput,
-    medianDuration: number,
-    effectiveWeight: number = BASE_WEIGHTS.DURATION,
-  ): DimensionScore {
-    const score = round6(
-      clamp(
-        0.5 +
-          0.5 * ((medianDuration - offer.duration) / Math.max(medianDuration, 1)),
-        0,
-        1,
-      ),
-    );
-
-    return {
-      dimension: 'DURATION',
-      score,
-      weight: effectiveWeight,
-      contribution: this.computeContribution(score, effectiveWeight),
-      signal: determineSignal(score),
-      explanation: {
-        key: getComparisonExplanationKey('DURATION', offer.duration, medianDuration),
-        params: EMPTY_OBJECT,
-      },
-    };
-  }
-}
-
-function normalizeAirlineCodes(codes: readonly unknown[]): readonly string[] {
-  if (!codes || codes.length === 0) {
-    return [];
-  }
-
-  const cached = NORMALIZED_AIRLINE_CODES.get(codes);
-  if (cached) {
-    return cached;
-  }
-
-  const len = codes.length;
-  if (len === 1 && typeof codes[0] === 'string') {
-    const normalizedCode = codes[0].trim().toUpperCase();
-    const normalizedCodes = AIRLINE_CODE_PATTERN.test(normalizedCode) ? [normalizedCode] : [];
-    NORMALIZED_AIRLINE_CODES.set(codes, normalizedCodes);
-    return normalizedCodes;
-  }
-
-  const result: string[] = [];
-  for (let i = 0; i < len; i++) {
-    const code = codes[i];
-    if (typeof code !== 'string') {
-      continue;
-    }
-
-    const normalizedCode = code.trim().toUpperCase();
-    if (AIRLINE_CODE_PATTERN.test(normalizedCode)) {
-      if (!result.includes(normalizedCode)) {
-        result.push(normalizedCode);
-      }
-    }
-  }
-
-  NORMALIZED_AIRLINE_CODES.set(codes, result);
-  return result;
-}
-
-function hasPreferredAirline(
-  carrierCodes: readonly unknown[] | undefined,
-  preferredSet: ReadonlySet<string>,
-): boolean {
-  if (!carrierCodes || carrierCodes.length === 0 || preferredSet.size === 0) return false;
-  const normalized = normalizeAirlineCodes(carrierCodes);
-  for (let i = 0; i < normalized.length; i++) {
-    if (preferredSet.has(normalized[i])) return true;
-  }
-  return false;
-}
-
-function calcScheduleScore(hour: number, window: HourWindow): number {
-  if (isHourInWindow(hour, window)) return 1.0;
-  const dist = hourDistanceToWindow(hour, window);
-  return round6(clamp(1 - dist / SCHEDULE_SHOULDER_HOURS, 0, 1));
-}
-
-function calcBaggageScore(
-  hasCheckedBaggage: boolean | null | undefined,
-  req: boolean | null | undefined,
-): number {
-  if (req === true) return hasCheckedBaggage === true ? 1.0 : 0.0;
-  if (req === false) return 1.0;
-  return 0.5;
-}
-
-function getComparisonExplanationKey(
-  dimension: 'PRICE' | 'DURATION',
-  value: number,
-  median: number,
-):
-  | PriceMedianExplanationKey
-  | DurationMedianExplanationKey {
-  const comparison: MedianComparison = value < median ? 'below' : value > median ? 'above' : 'at';
-  return MEDIAN_EXPLANATION_KEYS[dimension][comparison];
 }

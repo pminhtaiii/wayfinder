@@ -1,4 +1,3 @@
-import { randomUUID } from 'crypto';
 import { HttpException, HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -8,8 +7,6 @@ import {
   PaymentEventSource,
   PaymentStatus,
   Prisma,
-  RefundStatus,
-  RefundTriggerType,
 } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 import { StripeService } from '@/common/stripe.service';
@@ -24,39 +21,8 @@ import { BookingWithRelations } from './booking-lifecycle.types';
 import { BookingEventPublisherService, TransactionEventContext } from '@/domain-events';
 import { hasStripePaymentIntentId } from '@/payment-fulfillment/stripe-payment-intent-reference';
 
-const STALE_THRESHOLD_MS = 15 * 60 * 1000;
-
-const BOOKING_RECOVERY_INCLUDE = {
-  fulfillmentWorkflow: { select: { id: true } },
-  payment: {
-    include: {
-      ancillarySelection: {
-        include: {
-          seatSelections: true,
-          baggageSelections: true,
-        },
-      },
-    },
-  },
-  bookingIntent: {
-    include: {
-      fulfillmentWorkflow: { select: { id: true } },
-      passengers: true,
-    },
-  },
-  activeDisruptionRevision: {
-    include: {
-      segments: { orderBy: { globalOrder: 'asc' } },
-      notificationOutbox: true,
-    },
-  },
-  itineraryRevisions: {
-    orderBy: { version: 'desc' },
-    take: 1,
-    include: { segments: { orderBy: { globalOrder: 'asc' } } },
-  },
-} as const;
-
+import { BookingRecoverySweep, STALE_THRESHOLD_MS } from './booking-recovery-sweep';
+import { BookingRecoveryRefund } from './booking-recovery-refund';
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -74,17 +40,33 @@ function readSupplierOrderId(value: unknown): string | null {
 export class BookingRecoveryService {
   private readonly logger = new Logger(BookingRecoveryService.name);
 
+  private readonly sweep: BookingRecoverySweep;
+  private readonly recoveryRefund: BookingRecoveryRefund;
   constructor(
     private readonly prisma: PrismaService,
     private readonly stripeService: StripeService,
     private readonly duffelCancellationService: DuffelCancellationService,
     private readonly duffelRecoveryService: DuffelRecoveryService,
-    private readonly refundTransactionService: RefundTransactionService,
-    private readonly refundSettlementService: RefundSettlementService,
+    refundTransactionService: RefundTransactionService,
+    refundSettlementService: RefundSettlementService,
     private readonly bookingLifecycleService: BookingLifecycleService,
     private readonly cacheService: CacheService,
     @Optional() private readonly publisher?: BookingEventPublisherService,
-  ) {}
+  ) {
+    this.sweep = new BookingRecoverySweep(
+      prisma,
+      cacheService,
+      bookingLifecycleService,
+      this.logger,
+    );
+    this.recoveryRefund = new BookingRecoveryRefund(
+      prisma,
+      stripeService,
+      refundTransactionService,
+      refundSettlementService,
+      this.logger,
+    );
+  }
 
   @OnEvent('booking.reconciliation.requested', { async: true })
   async handleReconciliationRequested(event: { bookingId: string }): Promise<void> {
@@ -109,111 +91,14 @@ export class BookingRecoveryService {
   }
 
   private async reconcileBookingWithLock(bookingId: string): Promise<void> {
-    try {
-      const token = randomUUID();
-      const lockKey = 'booking:recon:lock:' + bookingId;
-      const acquired = await this.cacheService.acquireLock(lockKey, token, 300);
-      if (!acquired) {
-        this.logger.log(
-          `Reconciliation lock collision for booking ${bookingId}; skipping attempt.`,
-        );
-        return;
-      }
-
-      try {
-        const deferKey = `booking:recovery:defer:${bookingId}`;
-        if ((await this.cacheService.getTtl(deferKey)) > 0) {
-          this.logger.log(
-            `Booking ${bookingId} is deferred from stale recovery until its retry time; skipping.`,
-          );
-          return;
-        }
-
-        const booking = await this.prisma.booking.findUnique({
-          where: { id: bookingId },
-          include: BOOKING_RECOVERY_INCLUDE,
-        });
-
-        if (!booking) {
-          this.logger.warn(`Booking ${bookingId} not found during locked reconciliation; skipping.`);
-          return;
-        }
-
-        // The legacy cache lock cannot fence a fulfillment workflow claim.
-        if (booking.fulfillmentWorkflow || booking.bookingIntent?.fulfillmentWorkflow) return;
-
-        const staleThreshold = new Date(Date.now() - STALE_THRESHOLD_MS);
-        if (booking.status !== BookingStatus.PROCESSING || booking.createdAt > staleThreshold) {
-          this.logger.log(
-            `Booking ${bookingId} is not eligible for stale processing recovery (status: ${booking.status}); skipping.`,
-          );
-          return;
-        }
-
-        await this.reconcileBookingIfStale(booking as unknown as BookingWithRelations, {
-          lockKey,
-          token,
-        });
-      } finally {
-        await this.cacheService.releaseLock(lockKey, token);
-      }
-    } catch (e: unknown) {
-      const error = e instanceof Error ? e : new Error(String(e));
-      this.logger.error(
-        `[reconcileBookingWithLock] Error during locked reconciliation for booking ${bookingId}: ${error.message}`,
-        error.stack,
-      );
-    }
+    return this.sweep.reconcileBookingWithLock(bookingId, (booking, lock) =>
+      this.reconcileBookingIfStale(booking, lock),
+    );
   }
 
   @Cron(CronExpression.EVERY_30_MINUTES)
   async sweepUncompletedBookings(): Promise<void> {
-    this.logger.log('Running CONFIRMED -> COMPLETED bookings sweeper');
-    const pastBookings = await this.prisma.booking.findMany({
-      where: {
-        status: BookingStatus.CONFIRMED,
-        departureAt: { lte: new Date() },
-      },
-      include: {
-        payment: {
-          include: {
-            ancillarySelection: {
-              include: {
-                seatSelections: true,
-                baggageSelections: true,
-              },
-            },
-          },
-        },
-        bookingIntent: {
-          include: {
-            passengers: true,
-          },
-        },
-        activeDisruptionRevision: {
-          include: {
-            segments: { orderBy: { globalOrder: 'asc' } },
-            notificationOutbox: true,
-          },
-        },
-        itineraryRevisions: {
-          orderBy: { version: 'desc' },
-          take: 1,
-          include: { segments: { orderBy: { globalOrder: 'asc' } } },
-        },
-      },
-    });
-
-    for (const booking of pastBookings) {
-      try {
-        await this.bookingLifecycleService.checkAndCompleteBooking(
-          booking as unknown as BookingWithRelations,
-        );
-      } catch (e: unknown) {
-        const error = e instanceof Error ? e : new Error(String(e));
-        this.logger.error(`Failed to complete booking ${booking.id}: ${error.message}`, error.stack);
-      }
-    }
+    return this.sweep.sweepUncompletedBookings();
   }
 
   async reconcileBookingIfStale(
@@ -492,8 +377,7 @@ export class BookingRecoveryService {
         const orderRecord = rawOrder;
         const bookingReference =
           typeof orderRecord.booking_reference === 'string' ? orderRecord.booking_reference : null;
-        const supplierOrderId =
-          typeof orderRecord.id === 'string' ? orderRecord.id : rawOrder.id;
+        const supplierOrderId = typeof orderRecord.id === 'string' ? orderRecord.id : rawOrder.id;
         // The lifecycle method persists a nullable PNR but retains a legacy string parameter type.
         const lifecycleBookingReference = bookingReference as unknown as string;
         const departureAt = flightSnapshot.segments?.[0]?.departureAt
@@ -589,92 +473,7 @@ export class BookingRecoveryService {
     return booking;
   }
 
-  private async triggerAutomatedRefund(paymentId: string, reason: string): Promise<void> {
-    const idempotencyKey = `refund:${paymentId}:${reason}:1`;
-
-    const payment = await this.prisma.payment.findUnique({
-      where: { id: paymentId },
-    });
-
-    if (!payment) {
-      this.logger.warn(`Payment ${paymentId} not found for automated refund`);
-      return;
-    }
-
-    if (!hasStripePaymentIntentId(payment)) return;
-
-    const succeededRefunds = await this.prisma.refund.findMany({
-      where: { paymentId, status: RefundStatus.SUCCEEDED },
-      select: { amount: true },
-    });
-
-    const totalRefunded = succeededRefunds.reduce((sum, r) => sum + r.amount, 0);
-    const refundableAmount = payment.amount - totalRefunded;
-
-    if (refundableAmount <= 0) {
-      this.logger.warn(`No refundable amount remaining for payment ${paymentId}`);
-      return;
-    }
-
-    const refund = await this.refundTransactionService.reserveTransaction({
-      kind: 'DIRECT',
-      paymentId,
-      amount: refundableAmount,
-      currency: payment.currency,
-      reason,
-      triggerType: RefundTriggerType.SYSTEM_AUTOMATED,
-      idempotencyKey,
-    });
-
-    if (refund.status === RefundStatus.SUCCEEDED) {
-      return;
-    }
-
-    let stripeRefund: { id: string };
-    try {
-      stripeRefund = await this.stripeService.createRefund(
-        payment.stripePaymentIntentId,
-        refundableAmount,
-        reason,
-        `${idempotencyKey}-stripe-refund`,
-      );
-    } catch (stripeError) {
-      const safeErrorCode = this.toSafeStripeErrorCode(stripeError);
-      await this.refundSettlementService.settleVerifiedOutcome({
-        transactionId: refund.id,
-        money: { amount: refundableAmount, currency: payment.currency },
-        outcome: {
-          status: 'FAILED',
-          errorCode: safeErrorCode,
-          occurredAt: new Date().toISOString(),
-        },
-        provenance: {
-          source: 'INLINE',
-        },
-      });
-      throw stripeError;
-    }
-
-    await this.refundSettlementService.settleVerifiedOutcome({
-      transactionId: refund.id,
-      money: { amount: refundableAmount, currency: payment.currency },
-      outcome: {
-        status: 'SUCCEEDED',
-        providerReference: stripeRefund.id,
-        occurredAt: new Date().toISOString(),
-      },
-      provenance: {
-        source: 'INLINE',
-      },
-    });
-  }
-
-  private toSafeStripeErrorCode(error: unknown): string {
-    if (typeof error !== 'object' || error === null) return 'STRIPE_UNKNOWN_ERROR';
-    const candidate = error as { statusCode?: unknown; code?: unknown };
-    if (typeof candidate.code === 'string' && /^[A-Z0-9_:-]{1,80}$/.test(candidate.code))
-      return candidate.code;
-    if (typeof candidate.statusCode === 'number') return `HTTP_${candidate.statusCode}`;
-    return 'STRIPE_UNKNOWN_ERROR';
+  private triggerAutomatedRefund(paymentId: string, reason: string) {
+    return this.recoveryRefund.triggerAutomatedRefund(paymentId, reason);
   }
 }
