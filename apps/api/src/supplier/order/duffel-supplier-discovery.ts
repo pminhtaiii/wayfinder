@@ -1,3 +1,4 @@
+import { flightTime, sameFlightTime, validChronology } from './duffel-flight-time';
 import {
   CandidateMatchStatus,
   NormalizedProviderOutcome,
@@ -156,10 +157,7 @@ export async function discoverCandidates(
               if (!origin || origin.trim().length === 0) return false;
               if (!dest || dest.trim().length === 0) return false;
               if (!dep || !arr) return false;
-              const depT = new Date(dep).getTime();
-              const arrT = new Date(arr).getTime();
-              if (Number.isNaN(depT) || Number.isNaN(arrT)) return false;
-              return arrT > depT;
+              return validChronology(flightTime(dep), flightTime(arr));
             }),
           ),
         )
@@ -182,18 +180,9 @@ export async function discoverCandidates(
         const departingAt = firstSegment?.departing_at;
         if (!departingAt) return false;
         if (criteria.expectedDepartureDate.includes('T')) {
-          const expDepT = new Date(criteria.expectedDepartureDate).getTime();
-          if (Number.isNaN(expDepT)) return false;
-          if (
-            new Date(departingAt).toISOString() !==
-            new Date(criteria.expectedDepartureDate).toISOString()
-          ) {
-            return false;
-          }
+          if (!sameFlightTime(criteria.expectedDepartureDate, departingAt)) return false;
         } else {
-          const depDateStr = new Date(departingAt).toISOString().slice(0, 10);
-          const expDateStr = criteria.expectedDepartureDate.slice(0, 10);
-          if (depDateStr !== expDateStr) return false;
+          if (departingAt.slice(0, 10) !== criteria.expectedDepartureDate) return false;
         }
       }
 
@@ -215,19 +204,12 @@ export async function discoverCandidates(
             if (!expSeg.destinationIata || expSeg.destinationIata.trim().length === 0) return false;
             if (!expSeg.departureDate || !expSeg.arrivalDate) return false;
 
-            const expDepT = new Date(expSeg.departureDate).getTime();
-            const expArrT = new Date(expSeg.arrivalDate).getTime();
-            if (Number.isNaN(expDepT) || Number.isNaN(expArrT) || expArrT <= expDepT) return false;
-
             if (actSeg.origin?.iata_code !== expSeg.originIata) return false;
             if (actSeg.destination?.iata_code !== expSeg.destinationIata) return false;
 
             if (!actSeg.departing_at || !actSeg.arriving_at) return false;
-            const actDepIso = new Date(actSeg.departing_at).toISOString();
-            const actArrIso = new Date(actSeg.arriving_at).toISOString();
-            const expDepIso = new Date(expSeg.departureDate).toISOString();
-            const expArrIso = new Date(expSeg.arrivalDate).toISOString();
-            if (actDepIso !== expDepIso || actArrIso !== expArrIso) return false;
+            if (!sameFlightTime(expSeg.departureDate, actSeg.departing_at)) return false;
+            if (!sameFlightTime(expSeg.arrivalDate, actSeg.arriving_at)) return false;
           }
         }
       } else if (hasExpectedItinerary) {
@@ -244,19 +226,12 @@ export async function discoverCandidates(
           if (!expLeg.destinationIata || expLeg.destinationIata.trim().length === 0) return false;
           if (!expLeg.departureDate || !expLeg.arrivalDate) return false;
 
-          const expDepT = new Date(expLeg.departureDate).getTime();
-          const expArrT = new Date(expLeg.arrivalDate).getTime();
-          if (Number.isNaN(expDepT) || Number.isNaN(expArrT) || expArrT <= expDepT) return false;
-
           if (actSeg.origin?.iata_code !== expLeg.originIata) return false;
           if (actSeg.destination?.iata_code !== expLeg.destinationIata) return false;
 
           if (!actSeg.departing_at || !actSeg.arriving_at) return false;
-          const actDepIso = new Date(actSeg.departing_at).toISOString();
-          const actArrIso = new Date(actSeg.arriving_at).toISOString();
-          const expDepIso = new Date(expLeg.departureDate).toISOString();
-          const expArrIso = new Date(expLeg.arrivalDate).toISOString();
-          if (actDepIso !== expDepIso || actArrIso !== expArrIso) return false;
+          if (!sameFlightTime(expLeg.departureDate, actSeg.departing_at)) return false;
+          if (!sameFlightTime(expLeg.arrivalDate, actSeg.arriving_at)) return false;
         }
       }
 

@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
+import { flightTime, validChronology } from './duffel-flight-time';
 import {
   PortInvocationControl,
   ProviderEvidenceSource,
@@ -203,8 +204,8 @@ export function validateOfferItinerary(offerRecord: UnknownRecord): unknown[] {
           HttpStatus.BAD_GATEWAY,
         );
       }
-      const depTime = new Date(expectedDeparting).getTime();
-      if (Number.isNaN(depTime)) {
+      const depTime = flightTime(expectedDeparting);
+      if (!depTime) {
         throw new HttpException(
           {
             code: 'UPSTREAM_UNAVAILABLE',
@@ -224,8 +225,8 @@ export function validateOfferItinerary(offerRecord: UnknownRecord): unknown[] {
           HttpStatus.BAD_GATEWAY,
         );
       }
-      const arrTime = new Date(expectedArriving).getTime();
-      if (Number.isNaN(arrTime)) {
+      const arrTime = flightTime(expectedArriving);
+      if (!arrTime) {
         throw new HttpException(
           {
             code: 'UPSTREAM_UNAVAILABLE',
@@ -234,7 +235,7 @@ export function validateOfferItinerary(offerRecord: UnknownRecord): unknown[] {
           HttpStatus.BAD_GATEWAY,
         );
       }
-      if (arrTime <= depTime) {
+      if (!validChronology(depTime, arrTime)) {
         throw new HttpException(
           {
             code: 'UPSTREAM_UNAVAILABLE',

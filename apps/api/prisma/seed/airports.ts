@@ -2,6 +2,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaClient, AirportType } from '@prisma/client';
+import { airportZone, backfillAirportZones } from './airport-zones';
 
 const prisma = new PrismaClient();
 
@@ -77,6 +78,7 @@ async function main() {
       region,
       latitude,
       longitude,
+      timezone: airportZone(latitude, longitude),
       elevation,
       type,
     });
@@ -99,6 +101,7 @@ async function main() {
     console.log(`Seeded batch ${i / batchSize + 1}: +${result.count} airports`);
   }
 
+  await backfillAirportZones(prisma.airport);
   console.log(`Seeding finished. Total airports inserted: ${seededCount}`);
 }
 
