@@ -1,6 +1,30 @@
-import { expect, test, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { chatOrigin as WEB_ORIGIN } from './system/web-origin';
 import { sendChatTurn } from './system/send-chat-turn';
+
+async function mockReadinessStream(page: Page, payload: unknown) {
+  await page.route(/.*:3002\/chat\/stream/, async (route: Route) => {
+    if (route.request().method() === 'OPTIONS') {
+      return route.fulfill({
+        status: 204,
+        headers: {
+          'Access-Control-Allow-Origin': WEB_ORIGIN,
+          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+          'Access-Control-Allow-Headers':
+            'Authorization, Content-Type, X-Trace-Id, X-Correlation-Id',
+        },
+      });
+    }
+
+    const streamData = `event: ACTION_REQUIRED\ndata: ${JSON.stringify(payload)}\n\n`;
+    return route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      headers: { 'Access-Control-Allow-Origin': WEB_ORIGIN },
+      body: streamData,
+    });
+  });
+}
 
 const MOCK_SINGLE_INTERNATIONAL_PAYLOAD = {
   action: 'COMPLETE_PROFILE',
@@ -180,27 +204,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
   test('ACTION_REQUIRED SSE event renders BookingActionCard with missing field reasons and passenger groupings', async ({
     page,
   }) => {
-    await page.route(/.*:3002\/chat\/stream/, async (route: Route) => {
-      if (route.request().method() === 'OPTIONS') {
-        return route.fulfill({
-          status: 204,
-          headers: {
-            'Access-Control-Allow-Origin': WEB_ORIGIN,
-            'Access-Control-Allow-Methods': 'POST, OPTIONS',
-            'Access-Control-Allow-Headers':
-              'Authorization, Content-Type, X-Trace-Id, X-Correlation-Id',
-          },
-        });
-      }
-
-      const streamData = `event: ACTION_REQUIRED\ndata: ${JSON.stringify(MOCK_SINGLE_INTERNATIONAL_PAYLOAD)}\n\n`;
-      return route.fulfill({
-        status: 200,
-        contentType: 'text/event-stream',
-        headers: { 'Access-Control-Allow-Origin': WEB_ORIGIN },
-        body: streamData,
-      });
-    });
+    await mockReadinessStream(page, MOCK_SINGLE_INTERNATIONAL_PAYLOAD);
 
     await page.goto(`${WEB_ORIGIN}/?sessionId=sess_readiness_1`);
     await sendChatTurn(page, 'check international flight readiness');
@@ -230,27 +234,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
   test('"Complete profile" navigates to /profile with validated returnTo parameter', async ({
     page,
   }) => {
-    await page.route(/.*:3002\/chat\/stream/, async (route: Route) => {
-      if (route.request().method() === 'OPTIONS') {
-        return route.fulfill({
-          status: 204,
-          headers: {
-            'Access-Control-Allow-Origin': WEB_ORIGIN,
-            'Access-Control-Allow-Methods': 'POST, OPTIONS',
-            'Access-Control-Allow-Headers':
-              'Authorization, Content-Type, X-Trace-Id, X-Correlation-Id',
-          },
-        });
-      }
-
-      const streamData = `event: ACTION_REQUIRED\ndata: ${JSON.stringify(MOCK_SINGLE_DOMESTIC_PAYLOAD)}\n\n`;
-      return route.fulfill({
-        status: 200,
-        contentType: 'text/event-stream',
-        headers: { 'Access-Control-Allow-Origin': WEB_ORIGIN },
-        body: streamData,
-      });
-    });
+    await mockReadinessStream(page, MOCK_SINGLE_DOMESTIC_PAYLOAD);
 
     await page.route(`${WEB_ORIGIN}/profile*`, async (route: Route) => {
       return route.fulfill({
@@ -279,27 +263,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
   test('multi-passenger action card navigates directly to /checkout/passengers with offerId and returnTo', async ({
     page,
   }) => {
-    await page.route(/.*:3002\/chat\/stream/, async (route: Route) => {
-      if (route.request().method() === 'OPTIONS') {
-        return route.fulfill({
-          status: 204,
-          headers: {
-            'Access-Control-Allow-Origin': WEB_ORIGIN,
-            'Access-Control-Allow-Methods': 'POST, OPTIONS',
-            'Access-Control-Allow-Headers':
-              'Authorization, Content-Type, X-Trace-Id, X-Correlation-Id',
-          },
-        });
-      }
-
-      const streamData = `event: ACTION_REQUIRED\ndata: ${JSON.stringify(MOCK_MULTI_PAYLOAD)}\n\n`;
-      return route.fulfill({
-        status: 200,
-        contentType: 'text/event-stream',
-        headers: { 'Access-Control-Allow-Origin': WEB_ORIGIN },
-        body: streamData,
-      });
-    });
+    await mockReadinessStream(page, MOCK_MULTI_PAYLOAD);
 
     await page.route(`${WEB_ORIGIN}/checkout/passengers*`, async (route: Route) => {
       return route.fulfill({
@@ -346,27 +310,7 @@ test.describe('Booking Readiness Chat Handoff', () => {
       '901234567',
     ];
 
-    await page.route(/.*:3002\/chat\/stream/, async (route: Route) => {
-      if (route.request().method() === 'OPTIONS') {
-        return route.fulfill({
-          status: 204,
-          headers: {
-            'Access-Control-Allow-Origin': WEB_ORIGIN,
-            'Access-Control-Allow-Methods': 'POST, OPTIONS',
-            'Access-Control-Allow-Headers':
-              'Authorization, Content-Type, X-Trace-Id, X-Correlation-Id',
-          },
-        });
-      }
-
-      const streamData = `event: ACTION_REQUIRED\ndata: ${JSON.stringify(MOCK_SINGLE_DOMESTIC_PAYLOAD)}\n\n`;
-      return route.fulfill({
-        status: 200,
-        contentType: 'text/event-stream',
-        headers: { 'Access-Control-Allow-Origin': WEB_ORIGIN },
-        body: streamData,
-      });
-    });
+    await mockReadinessStream(page, MOCK_SINGLE_DOMESTIC_PAYLOAD);
 
     await page.goto(`${WEB_ORIGIN}/`);
     await sendChatTurn(page, 'check readiness');
