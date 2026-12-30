@@ -79,7 +79,76 @@ export class PaymentWebhookService {
         return true;
       }
 
-      // Identify target status based on Stripe event type
+      let observedPayment;
+      // A verified Stripe event is evidence about one financial leg. Only the
+      // workflow owner can combine it with the supplier result and confirm.
+      if (
+        [
+          'payment_intent.succeeded',
+          'payment_intent.amount_capturable_updated',
+          'payment_intent.payment_failed',
+          'payment_intent.canceled',
+        ].includes(eventType) &&
+        typeof event.data?.object?.id === 'string'
+      ) {
+        observedPayment = await this.prisma.payment.findUnique({
+          where: { stripePaymentIntentId: event.data.object.id },
+        });
+        const enrolled = observedPayment;
+        if (enrolled?.fulfillmentWorkflowId) {
+          const workflowId = enrolled.fulfillmentWorkflowId;
+          await this.prisma.$transaction(async (tx) => {
+            const inserted = await tx.paymentEvent.createMany({
+              skipDuplicates: true,
+              data: [
+                {
+                  paymentId: enrolled.id,
+                  stripeEventId,
+                  eventType,
+                  previousStatus: enrolled.status,
+                  newStatus: enrolled.status,
+                  source: PaymentEventSource.WEBHOOK,
+                  provider: 'STRIPE',
+                  evidenceKind: 'WEBHOOK',
+                  createdBy: 'stripe_webhook',
+                },
+              ],
+            });
+            if (!inserted.count) return;
+            // The browser may have lost the confirmation response before it
+            // could call the saga. Queue observation only. A signed event
+            // cannot authorize fulfillment or overwrite an earlier deadline.
+            const now = new Date();
+            if (
+              eventType === 'payment_intent.amount_capturable_updated' &&
+              event.data.object.status === 'requires_capture' &&
+              enrolled.status === PaymentStatus.CREATED
+            ) {
+              const queued = await tx.fulfillmentWorkflow.updateMany({
+                where: {
+                  id: workflowId,
+                  currentPaymentId: enrolled.id,
+                  state: 'AUTHORIZING',
+                  firstUncertainAt: null,
+                },
+                data: { firstUncertainAt: now, nextReconcileAt: now },
+              });
+              if (queued.count) return;
+            }
+            await tx.fulfillmentWorkflow.updateMany({
+              where: {
+                id: workflowId,
+                currentPaymentId: enrolled.id,
+                state: { notIn: ['COMPLETED', 'DEFINITIVE_FAILURE'] },
+                firstUncertainAt: { not: null },
+              },
+              data: { nextReconcileAt: now },
+            });
+          });
+          return true;
+        }
+      }
+
       let targetStatus: PaymentStatus;
       if (eventType === 'payment_intent.succeeded') {
         targetStatus = PaymentStatus.SUCCEEDED;
@@ -97,9 +166,12 @@ export class PaymentWebhookService {
       }
 
       const stripePaymentIntentId = event.data.object.id;
-      const payment = await this.prisma.payment.findUnique({
-        where: { stripePaymentIntentId },
-      });
+      const payment =
+        observedPayment !== undefined
+          ? observedPayment
+          : await this.prisma.payment.findUnique({
+              where: { stripePaymentIntentId },
+            });
 
       if (!payment) {
         this.logger.error({

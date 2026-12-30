@@ -134,6 +134,29 @@ describe('BookingRecoveryService', () => {
     const staleDate = new Date(Date.now() - 20 * 60 * 1000);
     const recentDate = new Date(Date.now() - 5 * 60 * 1000);
 
+    it.each([
+      { fulfillmentWorkflow: { id: 'wf-1' } },
+      { bookingIntent: { fulfillmentWorkflow: { id: 'wf-1' } } },
+      { payment: { fulfillmentWorkflowId: 'wf-1', stripePaymentIntentId: 'pi-1' } },
+    ])('skips workflow-owned stale bookings even under the legacy lock (%j)', async (owner) => {
+      mockPrisma.booking.findUnique.mockResolvedValue({
+        id: 'b-1',
+        status: BookingStatus.PROCESSING,
+        createdAt: staleDate,
+        payment: { stripePaymentIntentId: 'pi-1' },
+        ...owner,
+      });
+      mockStripeService.retrievePaymentIntent.mockResolvedValue({ status: 'requires_capture' });
+
+      await service.handleReconciliationRequested({ bookingId: 'b-1' });
+
+      expect(mockCacheService.releaseLock).toHaveBeenCalled();
+      expect(mockStripeService.retrievePaymentIntent).not.toHaveBeenCalled();
+      expect(mockStripeService.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(mockDuffelService.cancellation.cancelOrder).not.toHaveBeenCalled();
+      expect(mockBookingLifecycleService.failBooking).not.toHaveBeenCalled();
+    });
+
     it('returns booking untouched if status is not PROCESSING', async () => {
       const booking = {
         id: 'b-1',
@@ -1470,6 +1493,34 @@ describe('BookingRecoveryService', () => {
       }
     });
 
+    // The duplicate copy was removed with user approval on 2026-10-08 (Asia/Saigon).
+    it('keeps a stale booking pending when its payment intent ID is missing', async () => {
+      const staleBookingId = 'b-missing-payment-intent';
+      const staleDate = new Date(Date.now() - 20 * 60 * 1000);
+      mockPrisma.booking.findMany.mockResolvedValue([
+        {
+          id: staleBookingId,
+          status: BookingStatus.PROCESSING,
+          createdAt: staleDate,
+        },
+      ]);
+      mockPrisma.booking.findUnique.mockResolvedValue({
+        id: staleBookingId,
+        status: BookingStatus.PROCESSING,
+        createdAt: staleDate,
+        payment: { id: 'pay-missing-intent', stripePaymentIntentId: null },
+      });
+
+      await service.sweepStaleBookings();
+
+      expect(mockStripeService.retrievePaymentIntent).not.toHaveBeenCalled();
+      expect(mockStripeService.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(mockDuffelService.cancellation.cancelOrder).not.toHaveBeenCalled();
+      expect(mockRefundTransactionService.reserveTransaction).not.toHaveBeenCalled();
+      expect(mockBookingLifecycleService.failBooking).not.toHaveBeenCalled();
+      expect(mockPublisher.publish).not.toHaveBeenCalled();
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
     it('executes real lock flow (acquireLock with 300s and releaseLock) end-to-end without mocking reconcileBookingWithLock', async () => {
       const bookingId = 'b-handle-recon-lock-int';
       const staleDate = new Date(Date.now() - 20 * 60 * 1000);

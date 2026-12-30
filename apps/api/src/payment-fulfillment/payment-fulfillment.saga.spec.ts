@@ -498,6 +498,7 @@ describe('PaymentFulfillmentSaga', () => {
         baseSnapshots.passengerSnapshot,
         expect.anything(),
         expect.anything(),
+        { paymentId, bookingIntentId: baseBookingIntent.id, userId },
       );
       expect(mockPrisma.ledgerEntry.createMany).toHaveBeenCalled();
       expect(mockPaymentMethod.saveMethod).toHaveBeenCalledWith(userId, 'cus-123', 'pi-123');
@@ -539,6 +540,19 @@ describe('PaymentFulfillmentSaga', () => {
       expect((result as Record<string, unknown>).replayed).toBe(true);
       expect(mockPaymentGateway.authorizeHold).not.toHaveBeenCalled();
       expect(mockFulfillmentGateway.createOrder).not.toHaveBeenCalled();
+    });
+
+    it('refuses a reservation before any booking or payment dispatch', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValueOnce({
+        ...basePayment,
+        bookingIntent: baseBookingIntent,
+        stripePaymentIntentId: null,
+        status: 'RESERVED',
+      });
+      await expect(saga.confirmPayment(dto, idempotencyKey, userId)).rejects.toThrow(
+        'Payment is awaiting provider confirmation',
+      );
+      expect(mockPaymentGateway.authorizeHold).not.toHaveBeenCalled();
     });
 
     it('throws ForbiddenException if payment does not belong to the user', async () => {
@@ -2001,6 +2015,16 @@ describe('PaymentFulfillmentSaga', () => {
       lockedAt: new Date('2026-09-16T12:00:00Z'),
     };
 
+    it('does not recover an unbound payment reservation', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValueOnce({
+        ...basePayment,
+        status: 'RESERVED',
+        stripePaymentIntentId: null,
+      });
+      await saga.handleBackgroundError(paymentId, idempotencyKey, userId, ownership, new Error('late'));
+      expect(mockPaymentGateway.authorizeHold).not.toHaveBeenCalled();
+    });
+
     it('returns early if payment is already in terminal state', async () => {
       mockPrisma.payment.findUnique.mockResolvedValueOnce({
         ...basePayment,
@@ -2465,6 +2489,7 @@ describe('PaymentFulfillmentSaga', () => {
         baseSnapshots.passengerSnapshot,
         expect.anything(),
         expect.anything(),
+        { paymentId, bookingIntentId: baseBookingIntent.id, userId },
       );
       expect(mockPublisher.publish).toHaveBeenCalledWith([mockEvent]);
       const txCommitIndex = executionOrder.lastIndexOf('transaction:commit');

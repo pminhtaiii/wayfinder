@@ -675,6 +675,47 @@ describe('BookingLifecycleService', () => {
       );
     });
 
+    const captured = { paymentId: 'pay-2', bookingIntentId: 'intent-1', userId: 'owner' };
+
+    it('links the successful retry in the same scoped update that confirms the booking', async () => {
+      const booking = { id: 'b-1', paymentId: 'pay-1', status: BookingStatus.FAILED, version: 2 };
+      mockPrisma.booking.updateMany.mockImplementation(({ data }: Prisma.BookingUpdateManyArgs) => {
+        Object.assign(booking, data, { version: 3 });
+        return { count: 1 };
+      });
+      mockPrisma.booking.findUnique.mockResolvedValue(booking);
+      const context = { tx: mockPrisma, events: [] };
+      const result = await service.confirmBooking(
+        'b-1', 'PNR1', 'ord-1', flightSnapshot, passengerSnapshot, mockPrisma, context, captured,
+      );
+      expect(result).toMatchObject({ status: 'CONFIRMED', paymentId: 'pay-2' });
+      expect(mockPrisma.booking.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'b-1',
+          status: { in: ['PROCESSING', 'FAILED'] },
+          userId: 'owner',
+          bookingIntentId: 'intent-1',
+          bookingIntent: {
+            userId: 'owner',
+            payments: { some: { id: 'pay-2', status: 'SUCCEEDED' } },
+          },
+        },
+        data: expect.objectContaining({ paymentId: 'pay-2', status: 'CONFIRMED' }),
+      });
+      expect(context.events).toHaveLength(1);
+    });
+
+    it('rejects a different capture for an already completed booking', async () => {
+      mockPrisma.booking.updateMany.mockResolvedValue({ count: 0 });
+      mockPrisma.booking.findUnique.mockResolvedValue({
+        ...captured, id: 'b-1', paymentId: 'pay-1', status: BookingStatus.COMPLETED,
+      });
+      await expect(service.confirmBooking(
+        'b-1', 'PNR1', 'ord-1', flightSnapshot, passengerSnapshot, undefined, undefined, captured,
+      )).rejects.toThrow(ConflictException);
+      expect(mockPublisher.publish).not.toHaveBeenCalled();
+    });
+
     it('confirmBooking alias delegates to updateToConfirmed and behaves identically', async () => {
       mockPrisma.booking.updateMany.mockResolvedValue({ count: 1 });
       mockPrisma.booking.findUnique.mockResolvedValue({

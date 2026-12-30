@@ -9,16 +9,31 @@ import {
   InternalServerErrorException,
   HttpStatus,
   Optional,
+  Inject,
 } from '@nestjs/common';
-import { toPublicPaymentStatus } from '@shared/types/payment.types';
+import * as crypto from 'node:crypto';
 import { PrismaService } from '@/prisma/prisma.service';
 import { StripeService } from '@/common/stripe.service';
 import { PaymentIdempotencyService } from '@/idempotency/payment-idempotency.service';
 import { AuditService } from '@/audit/audit.service';
 import { CreatePaymentDto } from '@/payment/dto/create-payment.dto';
 import { PaymentResponseDto } from '@/payment/dto/payment-response.dto';
-import { Prisma } from '@prisma/client';
+import { Prisma, PaymentStatus } from '@prisma/client';
+import { toPublicPaymentStatus } from '@shared/types/payment.types';
 import { AncillaryPaymentValidationService } from '@/payment/ancillary-payment-validation.service';
+import { ProviderOperationService, type ProviderOperationRef, type ProviderAttemptRef } from '@/payment-fulfillment/provider-operation.service';
+import {
+  FulfillmentWorkflowRepository,
+  type WorkflowClaim,
+} from '@/payment-fulfillment/fulfillment-workflow.repository';
+import {
+  PAYMENT_GATEWAY_PORT,
+  type PaymentGatewayPort,
+  type CreatePaymentIntentInput,
+  type CreatePaymentIntentOutcome,
+  type PortInvocationControl,
+  type StripeIntentObservation,
+} from '@/payment-fulfillment/ports';
 import type { ValidatedAncillaryPayment } from '@/payment/ancillary-payment-validation.service';
 
 function majorUnitsToMinorBigInt(amount: string): bigint {
@@ -138,6 +153,23 @@ function readPaymentReservation(
   };
 }
 
+function isValidClientSecretForIntent(clientSecret: unknown, intentId: string | null): boolean {
+  if (typeof clientSecret !== 'string' || typeof intentId !== 'string') {
+    return false;
+  }
+  const trimmedSecret = clientSecret.trim();
+  const trimmedId = intentId.trim();
+  if (!trimmedId.startsWith('pi_') || trimmedSecret.length === 0) {
+    return false;
+  }
+  const prefix = `${trimmedId}_secret_`;
+  if (!trimmedSecret.startsWith(prefix)) {
+    return false;
+  }
+  const secretPart = trimmedSecret.slice(prefix.length);
+  return /^[A-Za-z0-9_-]+$/.test(secretPart);
+}
+
 @Injectable()
 export class PaymentService {
   private readonly logger = new Logger(PaymentService.name);
@@ -149,6 +181,13 @@ export class PaymentService {
     private readonly auditService: AuditService,
     @Optional()
     private readonly ancillaryPaymentValidation?: AncillaryPaymentValidationService,
+    @Optional()
+    private readonly providerOperationService?: ProviderOperationService,
+    @Optional()
+    private readonly workflowRepository?: FulfillmentWorkflowRepository,
+    @Inject(PAYMENT_GATEWAY_PORT)
+    @Optional()
+    private readonly paymentGateway?: PaymentGatewayPort,
   ) {}
 
   /**
@@ -160,12 +199,112 @@ export class PaymentService {
     userId: string,
     ipAddress: string,
   ): Promise<PaymentResponseDto> {
+    // 0. Preflight read-only validation before any financial dispatch or reservation
+    const preflightIntent = await this.prisma.bookingIntent.findUnique({
+      where: { id: dto.bookingIntentId },
+      select: {
+        id: true,
+        status: true,
+        paymentAttemptCount: true,
+        confirmedPrice: true,
+        currency: true,
+        userId: true,
+        currentAncillarySelectionId: true,
+        ancillaryVersion: true,
+        intentExpiresAt: true,
+        offerExpiresAt: true,
+      },
+    });
+
+    if (!preflightIntent) {
+      throw new NotFoundException('Booking intent not found');
+    }
+
+    if (preflightIntent.userId !== userId) {
+      throw new ForbiddenException('You do not own this booking intent');
+    }
+
+    // Replay only a completed request in this exact scope. New requests must
+    // still pass read-only validation before acquiring an idempotency lock.
+    const requestHash = this.idempotencyService.computeHash(dto);
+    const requestPath = '/api/bookings/payment/create';
+    const existingKey = await this.prisma.idempotencyKey?.findUnique({
+      where: { key: idempotencyKey },
+    });
+    const matchesRequest =
+      existingKey?.customerId === userId &&
+      existingKey.requestPath === requestPath &&
+      existingKey.requestHash === requestHash;
+    let pendingReplay: PaymentResponseDto | undefined;
+    if (matchesRequest && existingKey.responseBody != null) {
+      const replay: PaymentResponseDto = typeof existingKey.responseBody === 'string'
+        ? JSON.parse(existingKey.responseBody)
+        : existingKey.responseBody as unknown as PaymentResponseDto;
+      if (replay.status !== 'PENDING' || !replay.paymentId) return replay;
+      // A pending receipt can outlive the reservation. Only resume the same
+      // enrolled payment after creation, never dispatch a fresh attempt.
+      const payment = await this.prisma.payment.findUnique({
+        where: { id: replay.paymentId },
+        select: { bookingIntentId: true, fulfillmentWorkflowId: true, status: true },
+      });
+      if (!payment?.fulfillmentWorkflowId || payment.bookingIntentId !== dto.bookingIntentId ||
+          payment.status !== PaymentStatus.CREATED) return replay;
+      pendingReplay = replay;
+    }
+
+    if (preflightIntent.status !== 'PENDING' && preflightIntent.status !== 'AWAITING_PAYMENT') {
+      throw new BadRequestException('Booking intent is not in an allowed status for payment');
+    }
+
+    const preflightNow = new Date();
+    if (preflightIntent.intentExpiresAt && new Date(preflightIntent.intentExpiresAt) <= preflightNow) {
+      throw new GoneException('Booking intent has expired');
+    }
+    if (preflightIntent.offerExpiresAt && new Date(preflightIntent.offerExpiresAt) <= preflightNow) {
+      throw new GoneException('Offer has expired');
+    }
+
+    if (!dto.ancillarySelectionId && preflightIntent.currentAncillarySelectionId) {
+      const seatCount = await this.prisma.seatSelection?.count({
+        where: { ancillarySelectionId: preflightIntent.currentAncillarySelectionId },
+      });
+      const baggageCount = await this.prisma.baggageSelection?.count({
+        where: { ancillarySelectionId: preflightIntent.currentAncillarySelectionId },
+      });
+      if ((seatCount && seatCount > 0) || (baggageCount && baggageCount > 0)) {
+        throw new BadRequestException(
+          'Ancillary selections exist but were not included in the payment request',
+        );
+      }
+    }
+
+    // A legacy reservation already owns its attempt number and Stripe key.
+    // Only start a new workflow before the first attempt, regardless of rollout.
+    const isEnrolled =
+      (process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY === 'true' &&
+        preflightIntent.paymentAttemptCount === 0) ||
+      Boolean(await this.prisma.fulfillmentWorkflow?.findUnique({
+        where: { bookingIntentId: dto.bookingIntentId },
+        select: { id: true },
+      }));
+
+    // Enrolled payments must never fall back to legacy dispatch during rollback.
+    if (isEnrolled) {
+      return await this.executeEnrolledPayment(
+        dto,
+        idempotencyKey,
+        userId,
+        ipAddress,
+        preflightIntent,
+        pendingReplay,
+      );
+    }
+    if (pendingReplay) return pendingReplay;
+
     let paymentIntent: Awaited<ReturnType<StripeService['createPaymentIntent']>> | undefined =
       undefined;
     let paymentRecord: unknown = null;
     try {
-      const requestHash = this.idempotencyService.computeHash(dto);
-      const requestPath = '/api/bookings/payment/create';
       let validatedAncillary: ValidatedAncillaryPayment | undefined;
       let recoveredReservation: PaymentReservation | undefined;
       let reuseAttemptNumber: number | undefined;
@@ -200,14 +339,7 @@ export class PaymentService {
           boundPayment.ancillarySelectionId === dto.ancillarySelectionId &&
           boundPayment.ancillarySelectionVersion === dto.ancillarySelectionVersion;
         if (!boundPaymentReplay) {
-          const existingKey = await this.prisma.idempotencyKey?.findUnique({
-            where: { key: idempotencyKey },
-          });
-          if (
-            existingKey?.requestHash === requestHash &&
-            existingKey.customerId === userId &&
-            existingKey.requestPath === requestPath
-          ) {
+          if (matchesRequest) {
             recoveredReservation = readPaymentReservation(existingKey.requestParams, dto);
           }
           if (recoveredReservation) {
@@ -269,33 +401,7 @@ export class PaymentService {
         validatedAncillary = recoveredReservation.validatedAncillary;
       }
 
-      // 2. Lock & update BookingIntent paymentAttemptCount inside transaction
-      const intent = await this.prisma.bookingIntent.findUnique({
-        where: { id: dto.bookingIntentId },
-        select: {
-          id: true,
-          status: true,
-          paymentAttemptCount: true,
-          confirmedPrice: true,
-          currency: true,
-          userId: true,
-          currentAncillarySelectionId: true,
-          ancillaryVersion: true,
-        },
-      });
-
-      if (!intent) {
-        throw new NotFoundException('Booking intent not found');
-      }
-
-      if (intent.userId !== userId) {
-        throw new ForbiddenException('You do not own this booking intent');
-      }
-
-      if (intent.status !== 'PENDING' && intent.status !== 'AWAITING_PAYMENT') {
-        throw new BadRequestException('Booking intent is not in an allowed status for payment');
-      }
-
+      const intent = preflightIntent;
       const targetAncillarySelectionId =
         dto.ancillarySelectionId || intent.currentAncillarySelectionId;
       const targetAncillarySelectionVersion =
@@ -421,6 +527,25 @@ export class PaymentService {
 
         if (!recoveredReservation && txIntent.paymentAttemptCount >= 2) {
           throw new BadRequestException('Payment attempts exhausted');
+        }
+
+        if (
+          txIntent.status === 'AWAITING_PAYMENT' &&
+          txIntent.paymentAttemptCount > 0 &&
+          !recoveredReservation &&
+          !reuseAttemptNumber
+        ) {
+          const previous = await tx.payment.findFirst({
+            where: { bookingIntentId: txIntent.id, attemptNumber: txIntent.paymentAttemptCount },
+            select: { status: true },
+          });
+          if (
+            previous?.status !== PaymentStatus.FAILED &&
+            previous?.status !== PaymentStatus.EXPIRED &&
+            previous?.status !== PaymentStatus.CANCELLED
+          ) {
+            throw new ConflictException('Payment attempt already in progress');
+          }
         }
 
         const nextAttemptCount =
@@ -857,6 +982,1046 @@ export class PaymentService {
     }
   }
 
+  private async executeEnrolledPayment(
+    dto: CreatePaymentDto,
+    idempotencyKey: string,
+    userId: string,
+    ipAddress: string,
+    intent: {
+      id: string;
+      status: string;
+      userId: string;
+      confirmedPrice: Prisma.Decimal | string;
+      currency: string;
+      currentAncillarySelectionId: string | null;
+      ancillaryVersion: number | null;
+      intentExpiresAt: Date | null;
+      offerExpiresAt: Date | null;
+    },
+    pendingReplay?: PaymentResponseDto,
+  ): Promise<PaymentResponseDto> {
+    if (!this.workflowRepository || !this.providerOperationService || !this.paymentGateway) {
+      throw new InternalServerErrorException('Enrolled payment workflow dependencies unavailable');
+    }
+
+    const requestHash = this.idempotencyService.computeHash(dto);
+    const requestPath = '/api/bookings/payment/create';
+
+    let validatedAncillary: ValidatedAncillaryPayment | undefined;
+    let boundAmount: number | undefined;
+    if (dto.ancillarySelectionId !== undefined || dto.ancillarySelectionVersion !== undefined) {
+      if (dto.ancillarySelectionId === undefined || dto.ancillarySelectionVersion === undefined) {
+        throw new BadRequestException('Ancillary selection ID and version must be provided together');
+      }
+      if (intent.status === 'AWAITING_PAYMENT') {
+        // A different HTTP key may resume the same immutable reservation. Repricing
+        // a payment-bound selection would mutate the terms of a possible charge.
+        const bound = await this.prisma.ancillarySelection.findFirst({
+          where: {
+            id: dto.ancillarySelectionId,
+            bookingIntentId: dto.bookingIntentId,
+            version: dto.ancillarySelectionVersion,
+            status: 'PAYMENT_BOUND',
+            currency: intent.currency,
+          },
+          select: { validatedGrandTotal: true },
+        });
+        if (
+          !bound?.validatedGrandTotal ||
+          dto.ancillarySelectionId !== intent.currentAncillarySelectionId ||
+          dto.ancillarySelectionVersion !== intent.ancillaryVersion
+        ) throw new ConflictException('Payment reservation terms changed');
+        boundAmount = majorUnitsToMinor(String(bound.validatedGrandTotal));
+      } else {
+        if (!this.ancillaryPaymentValidation) {
+          throw new InternalServerErrorException('Ancillary payment validation is unavailable');
+        }
+        validatedAncillary = await this.ancillaryPaymentValidation.validateForPayment({
+          userId,
+          bookingIntentId: dto.bookingIntentId,
+          ancillarySelectionId: dto.ancillarySelectionId,
+          ancillarySelectionVersion: dto.ancillarySelectionVersion,
+        });
+      }
+    }
+
+    // Completed pending receipts have already passed the scope and hash checks.
+    if (!pendingReplay) {
+      const idempotency = await this.idempotencyService.acquireOrReplay(
+        idempotencyKey,
+        requestHash,
+        userId,
+        requestPath,
+      );
+      if (idempotency.status === 'replay') {
+        return JSON.parse(idempotency.responseBody);
+      }
+    }
+
+    // 2. Acquire claim on durable workflow
+    const acquiredClaim = await this.workflowRepository.acquireClaim(dto.bookingIntentId, {
+      kind: 'SAGA',
+      actorId: 'payment-service',
+    });
+
+    if (!acquiredClaim) {
+      if (pendingReplay) return pendingReplay;
+      const existingWf = await this.prisma.fulfillmentWorkflow.findUnique({
+        where: { bookingIntentId: dto.bookingIntentId },
+        select: { id: true, bookingIntentId: true, currentPaymentId: true },
+      });
+
+      if (
+        existingWf &&
+        existingWf.bookingIntentId === dto.bookingIntentId &&
+        existingWf.currentPaymentId
+      ) {
+        const existingPayment = await this.prisma.payment.findUnique({
+          where: { id: existingWf.currentPaymentId },
+          select: { id: true, bookingIntentId: true, fulfillmentWorkflowId: true },
+        });
+
+        if (
+          existingPayment &&
+          existingPayment.bookingIntentId === dto.bookingIntentId &&
+          existingPayment.fulfillmentWorkflowId === existingWf.id &&
+          intent.userId === userId
+        ) {
+          const pendingResponse: PaymentResponseDto = {
+            paymentId: existingPayment.id,
+            clientSecret: '',
+            status: 'PENDING',
+          };
+          await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+          await this.idempotencyService.completeKey(idempotencyKey, HttpStatus.OK, pendingResponse);
+          return pendingResponse;
+        }
+      }
+
+      throw new ConflictException('Workflow is currently locked by another operation');
+    }
+
+    let claim: WorkflowClaim = acquiredClaim;
+    let claimLost = false;
+    let claimReleased = false;
+
+    // Serialized renewal promise chain ensuring no interval overwrite and leak-free awaiting
+    let renewalChain: Promise<void> = Promise.resolve();
+    let timerSuspended = false;
+
+    const triggerRenewal = (): Promise<void> => {
+      if (claimLost || claimReleased || timerSuspended || !this.workflowRepository) {
+        return Promise.resolve();
+      }
+      const doRenew = async (): Promise<void> => {
+        if (claimLost || claimReleased || !this.workflowRepository) {
+          return;
+        }
+        try {
+          const renewed = await this.workflowRepository.renewClaim(claim);
+          if (!renewed) {
+            claimLost = true;
+          } else {
+            claim = renewed;
+          }
+        } catch {
+          claimLost = true;
+        }
+      };
+      renewalChain = renewalChain.then(doRenew, doRenew);
+      return renewalChain;
+    };
+
+    // Single unified 30s background renewal timer across ALL provider awaits
+    const renewalTimer = setInterval(() => {
+      if (claimLost || claimReleased || !this.workflowRepository) {
+        clearInterval(renewalTimer);
+        return;
+      }
+      if (timerSuspended) {
+        return;
+      }
+      triggerRenewal();
+    }, 30_000);
+    renewalTimer.unref();
+
+    const settleRenewals = async (): Promise<void> => {
+      while (true) {
+        const current = renewalChain;
+        try {
+          await current;
+        } catch {
+          // all rejections handled
+        }
+        if (renewalChain === current) {
+          break;
+        }
+      }
+    };
+
+    const stopRenewalTimer = async (): Promise<void> => {
+      timerSuspended = true;
+      clearInterval(renewalTimer);
+      await settleRenewals();
+    };
+
+    const safeRelease = async (): Promise<boolean> => {
+      await stopRenewalTimer();
+      if (claimReleased) {
+        return true;
+      }
+      claimReleased = true;
+      if (claimLost || !this.workflowRepository) {
+        return false;
+      }
+      return await this.workflowRepository.releaseClaim(claim);
+    };
+
+    const checkClaimLoss = async (pid: string): Promise<PaymentResponseDto | null> => {
+      await settleRenewals();
+      if (claimLost) {
+        await safeRelease();
+        const pendingResponse: PaymentResponseDto = {
+          paymentId: pid,
+          clientSecret: '',
+          status: 'PENDING',
+        };
+        await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+        await this.idempotencyService.completeKey(idempotencyKey, HttpStatus.OK, pendingResponse);
+        return pendingResponse;
+      }
+      return null;
+    };
+
+    try {
+      // 3. User & Stripe customer ID
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { email: true, stripeCustomerId: true },
+      });
+      if (!user) {
+        throw new NotFoundException('User not found');
+      }
+
+      let stripeCustomerId = user.stripeCustomerId;
+      if (!stripeCustomerId) {
+        if (pendingReplay) return pendingReplay;
+        const customer = await this.stripeService.createCustomer(
+          user.email,
+          undefined,
+          `customer-create:${userId}`,
+        );
+        timerSuspended = true;
+        await settleRenewals();
+        if (claimLost) {
+          await safeRelease();
+          const existingWf = await this.prisma.fulfillmentWorkflow.findUnique({
+            where: { bookingIntentId: dto.bookingIntentId },
+            select: { currentPaymentId: true },
+          });
+          if (existingWf?.currentPaymentId) {
+            const pendingResponse: PaymentResponseDto = {
+              paymentId: existingWf.currentPaymentId,
+              clientSecret: '',
+              status: 'PENDING',
+            };
+            await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+            await this.idempotencyService.completeKey(idempotencyKey, HttpStatus.OK, pendingResponse);
+            return pendingResponse;
+          }
+          throw new ConflictException('Workflow claim lease expired during customer creation');
+        }
+        stripeCustomerId = customer.id;
+        const customerWriteResult = await this.workflowRepository.runFencedTransaction(claim, async (tx) => {
+          const intent = await tx.bookingIntent.findUnique({
+            where: { id: dto.bookingIntentId },
+            select: { userId: true },
+          });
+          if (!intent || intent.userId !== userId) {
+            throw new ForbiddenException('User is not authorized for this booking intent');
+          }
+          await tx.user.updateMany({
+            where: { id: userId, stripeCustomerId: null },
+            data: { stripeCustomerId },
+          });
+        });
+
+        if (customerWriteResult.kind !== 'APPLIED') {
+          claimLost = true;
+          await safeRelease();
+          const existingWf = await this.prisma.fulfillmentWorkflow.findUnique({
+            where: { bookingIntentId: dto.bookingIntentId },
+            select: { currentPaymentId: true },
+          });
+          if (existingWf?.currentPaymentId) {
+            const pendingResponse: PaymentResponseDto = {
+              paymentId: existingWf.currentPaymentId,
+              clientSecret: '',
+              status: 'PENDING',
+            };
+            await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+            await this.idempotencyService.completeKey(idempotencyKey, HttpStatus.OK, pendingResponse);
+            return pendingResponse;
+          }
+          throw new ConflictException('Workflow claim lease expired during customer creation');
+        }
+
+        timerSuspended = false;
+      }
+
+      const [keyRecord, currentWf] = await Promise.all([
+        this.prisma.idempotencyKey.findUnique({
+          where: { key: idempotencyKey },
+          select: { id: true },
+        }),
+        this.prisma.fulfillmentWorkflow.findUnique({
+          where: { bookingIntentId: dto.bookingIntentId },
+          select: { id: true, currentPaymentId: true },
+        }),
+      ]);
+      if (!keyRecord) {
+        throw new InternalServerErrorException('Idempotency key record not found');
+      }
+
+      const amountInCents = validatedAncillary
+        ? majorUnitsToMinor(validatedAncillary.grandTotal)
+        : boundAmount ?? majorUnitsToMinor(String(intent.confirmedPrice));
+      const currency = (validatedAncillary?.currency ?? intent.currency).toLowerCase();
+
+      // Finding 4 & 6: Derive allowed sequence (1 or 2) from durable state
+      let targetAttemptNumber: 1 | 2 = 1;
+      if (pendingReplay && currentWf?.currentPaymentId !== pendingReplay.paymentId) return pendingReplay;
+      if (currentWf?.currentPaymentId) {
+        const priorPayment = await this.prisma.payment.findUnique({
+          where: { id: currentWf.currentPaymentId },
+          select: {
+            attemptNumber: true,
+            status: true,
+            stripePaymentIntentId: true,
+          },
+        });
+
+        if (pendingReplay && priorPayment?.status !== PaymentStatus.CREATED) return pendingReplay;
+        if (priorPayment) {
+          if (
+            priorPayment.attemptNumber === 1 &&
+            priorPayment.status === PaymentStatus.FAILED &&
+            priorPayment.stripePaymentIntentId === null
+          ) {
+            const priorOp = await this.prisma.providerOperation.findUnique({
+              where: {
+                workflowId_provider_purpose_logicalSequence: {
+                  workflowId: currentWf.id,
+                  provider: 'STRIPE',
+                  purpose: 'PAYMENT_INTENT_CREATE',
+                  logicalSequence: 1,
+                },
+              },
+              select: { status: true },
+            });
+
+            if (priorOp?.status === 'DEFINITIVE_FAILURE') {
+              targetAttemptNumber = 2;
+            }
+          } else if (priorPayment.attemptNumber === 2) {
+            if (priorPayment.status === PaymentStatus.FAILED) {
+              throw new BadRequestException('Payment attempts exhausted');
+            }
+            targetAttemptNumber = 2;
+          } else if (priorPayment.attemptNumber > 2) {
+            throw new BadRequestException('Payment attempts exhausted');
+          }
+        }
+      }
+
+      // Keep the quote binding and the reservation in the same fenced commit.
+      const expectedIntent = (now: Date) => ({
+        id: dto.bookingIntentId,
+        userId,
+        AND: [{ currentAncillarySelectionId: intent.currentAncillarySelectionId }],
+        ancillaryVersion: intent.ancillaryVersion ?? undefined,
+        currency: intent.currency,
+        confirmedPrice: intent.confirmedPrice,
+        intentExpiresAt: { gt: now },
+        OR: [{ offerExpiresAt: null }, { offerExpiresAt: { gt: now } }],
+      });
+      const intentFingerprint = (paymentId: string) => {
+        const hash = crypto
+          .createHash('sha256')
+          .update(`${dto.bookingIntentId}:${paymentId}:${targetAttemptNumber}`)
+          .digest('hex');
+        return `sha256:${hash}`;
+      };
+      const { paymentId, operation, preparedAttempt } = await this.providerOperationService.reservePaymentAndIntentCreate(
+        claim,
+        {
+          idempotencyKeyId: keyRecord.id,
+          attemptNumber: targetAttemptNumber,
+          amount: amountInCents,
+          currency,
+          stripeCustomerId,
+        },
+        async (tx, paymentId) => {
+          const now = new Date();
+          await tx.bookingIntent.update({
+            where: {
+              ...expectedIntent(now),
+              status: intent.status === 'PENDING' ? 'PENDING' : 'AWAITING_PAYMENT',
+            },
+            data: { paymentAttemptCount: targetAttemptNumber, status: 'AWAITING_PAYMENT' },
+          });
+          if (validatedAncillary) {
+            const selection = await tx.ancillarySelection.updateMany({
+              where: {
+                id: validatedAncillary.selectionId,
+                bookingIntentId: dto.bookingIntentId,
+                version: validatedAncillary.selectionVersion,
+                status: 'VALIDATED',
+                currency: validatedAncillary.currency,
+                validatedBaseAmount: validatedAncillary.baseAmount,
+                validatedGrandTotal: validatedAncillary.grandTotal,
+                validatedAt: { gte: new Date(now.getTime() - 60_000) },
+                validationLeaseToken: null,
+                validationLeaseExpiresAt: null,
+              },
+              data: { status: 'PAYMENT_BOUND' },
+            });
+            if (selection.count !== 1) throw new ConflictException('Ancillary payment terms changed');
+          }
+          if (dto.ancillarySelectionId) {
+            await tx.payment.update({
+              where: { id: paymentId, fulfillmentWorkflowId: claim.workflowId, status: 'RESERVED' },
+              data: {
+                ancillarySelectionId: dto.ancillarySelectionId,
+                ancillarySelectionVersion: dto.ancillarySelectionVersion,
+              },
+            });
+          }
+        },
+        intentFingerprint,
+      );
+
+      if (pendingReplay && (preparedAttempt || paymentId !== pendingReplay.paymentId)) return pendingReplay;
+      // Only this transaction's own PREPARED dispatch may proceed without a replay lookup.
+      if (preparedAttempt && (
+        preparedAttempt.kind !== 'DISPATCH' ||
+        preparedAttempt.operationId !== operation.id ||
+        preparedAttempt.claimFence !== claim.fence ||
+        operation.workflowId !== claim.workflowId ||
+        operation.paymentId !== paymentId ||
+        operation.logicalSequence !== targetAttemptNumber ||
+        operation.provider !== 'STRIPE' ||
+        operation.purpose !== 'PAYMENT_INTENT_CREATE'
+      )) throw new ConflictException('Prepared payment attempt does not match this reservation');
+
+      const [currentPayment, currentOperation, existingAttempts] = preparedAttempt
+        ? ([null, null, []] as const)
+        : await Promise.all([
+            this.prisma.payment.findUnique({
+              where: { id: paymentId },
+              select: {
+                status: true,
+                stripePaymentIntentId: true,
+                ancillarySelectionId: true,
+                ancillarySelectionVersion: true,
+              },
+            }),
+            this.prisma.providerOperation.findUnique({
+              where: { id: operation.id },
+              select: { status: true },
+            }),
+            this.prisma.providerAttempt.findMany({
+              where: { operationId: operation.id },
+              select: { id: true },
+              take: 1,
+            }),
+          ]);
+      if (!preparedAttempt && (
+        !currentPayment ||
+        (currentPayment.ancillarySelectionId ?? null) !== (dto.ancillarySelectionId ?? null) ||
+        (currentPayment.ancillarySelectionVersion ?? null) !== (dto.ancillarySelectionVersion ?? null)
+      )) throw new ConflictException('Payment reservation terms changed');
+
+      const hasExistingAttempts = existingAttempts.length > 0;
+
+      // Helper for authorization preparation (Finding 4)
+      const ensureAuthorizationPrepared = async (): Promise<ProviderOperationRef> => {
+        if (!this.providerOperationService) {
+          throw new InternalServerErrorException('Provider operation service is unavailable');
+        }
+        const authRawHash = crypto
+          .createHash('sha256')
+          .update(`${dto.bookingIntentId}:${paymentId}:auth:${targetAttemptNumber}`)
+          .digest('hex');
+        return this.providerOperationService.ensureAuthorizationPrepared(claim, {
+          logicalSequence: targetAttemptNumber,
+          paymentId,
+          requestFingerprint: `sha256:${authRawHash.slice(0, 64)}`,
+        });
+      };
+
+      // Check if existing attempts / unfinished or confirmed operation exists (Finding 1 & 3: Port Replay)
+      if (
+        pendingReplay ||
+        hasExistingAttempts ||
+        currentOperation?.status === 'PREPARED' ||
+        currentOperation?.status === 'UNRESOLVED' ||
+        currentOperation?.status === 'CONFIRMED'
+      ) {
+        // Unknown/missing intent ID: remains stable pending, no new financial operation
+        if (!currentPayment?.stripePaymentIntentId) {
+          await safeRelease();
+          const pendingResponse: PaymentResponseDto = {
+            paymentId,
+            clientSecret: '',
+            status: 'PENDING',
+          };
+          await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+          await this.idempotencyService.completeKey(idempotencyKey, HttpStatus.OK, pendingResponse);
+          return pendingResponse;
+        }
+
+        const knownIntentId = currentPayment.stripePaymentIntentId;
+
+        if (currentOperation?.status === 'DEFINITIVE_FAILURE') {
+          await safeRelease();
+          const pendingResponse: PaymentResponseDto = {
+            paymentId,
+            clientSecret: '',
+            status: 'PENDING',
+          };
+          await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+          await this.idempotencyService.completeKey(idempotencyKey, HttpStatus.OK, pendingResponse);
+          return pendingResponse;
+        }
+
+        const isConfirmedReplay = currentOperation?.status === 'CONFIRMED';
+        if (isConfirmedReplay) {
+          await ensureAuthorizationPrepared();
+          await this.providerOperationService.closeUnfinishedReadObservationAttempts(claim, {
+            operationId: operation.id,
+          });
+        }
+
+        // Prepare distinct attempt: read-observation if confirmed, ordinary reconciliation if unfinished
+        const reconHash = crypto
+          .createHash('sha256')
+          .update(`${dto.bookingIntentId}:${paymentId}:recon:${knownIntentId}:${Date.now()}`)
+          .digest('hex');
+        const requestFingerprint = `sha256:${reconHash.slice(0, 64)}`;
+
+        let reconAttempt: ProviderAttemptRef;
+        if (isConfirmedReplay) {
+          reconAttempt = await this.providerOperationService.prepareReadObservationAttempt(claim, {
+            operationId: operation.id,
+            requestFingerprint,
+          });
+        } else {
+          reconAttempt = await this.providerOperationService.prepareAttempt(claim, {
+            operationId: operation.id,
+            kind: 'RECONCILIATION',
+            requestFingerprint,
+          });
+        }
+
+        const reconControl: PortInvocationControl = {
+          beforeInvoke: async () => {
+            triggerRenewal();
+            await settleRenewals();
+            if (claimLost) {
+              throw new ConflictException('Workflow claim lease expired while waiting in dispatch queue');
+            }
+          },
+          idempotencyKey: `${dto.bookingIntentId}:${paymentId}:recon:${knownIntentId}`,
+          attemptId: reconAttempt.id,
+          operationId: operation.id,
+          claimFence: claim.fence,
+        };
+
+        let observation: StripeIntentObservation;
+        try {
+          if (!this.paymentGateway.observePaymentIntent) {
+            throw new InternalServerErrorException('Payment gateway observePaymentIntent is unavailable');
+          }
+          observation = await this.paymentGateway.observePaymentIntent(knownIntentId, reconControl);
+        } catch (obsError) {
+          await stopRenewalTimer();
+          await settleRenewals();
+          if (
+            claimLost ||
+            (obsError instanceof ConflictException && obsError.message.includes('lease expired'))
+          ) {
+            const pendingLoss = await checkClaimLoss(paymentId);
+            if (pendingLoss) return pendingLoss;
+          }
+
+          // Error / unavailable: record unresolved outcome, safe release, return stable pending
+          if (isConfirmedReplay) {
+            await this.providerOperationService.recordReadObservationOutcome(claim, {
+              attemptId: reconAttempt.id,
+              outcome: 'UNRESOLVED',
+              eventType: 'PAYMENT_INTENT_UNRESOLVED',
+              providerObjectId: knownIntentId,
+              amount: null,
+              currency: null,
+              observedAt: new Date(),
+              safeEvidence: {
+                providerStatus: 'unavailable',
+                providerEventId: null,
+                evidenceSource: 'AUTHORITATIVE_READ',
+                linkage: {
+                  bookingIntentMatched: false,
+                  offerMatched: false,
+                  passengerSetMatched: false,
+                  itineraryMatched: false,
+                },
+              },
+            });
+          } else {
+            await this.providerOperationService.recordOutcome(claim, {
+              attemptId: reconAttempt.id,
+              outcome: 'UNRESOLVED',
+              eventType: 'PAYMENT_INTENT_UNRESOLVED',
+              providerObjectId: knownIntentId,
+              amount: null,
+              currency: null,
+              observedAt: new Date(),
+              safeEvidence: {
+                providerStatus: 'unavailable',
+                providerEventId: null,
+                evidenceSource: 'AUTHORITATIVE_READ',
+                linkage: {
+                  bookingIntentMatched: false,
+                  offerMatched: false,
+                  passengerSetMatched: false,
+                  itineraryMatched: false,
+                },
+              },
+            });
+          }
+
+          await safeRelease();
+          const pendingResponse: PaymentResponseDto = {
+            paymentId,
+            clientSecret: '',
+            status: 'PENDING',
+          };
+          await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+          await this.idempotencyService.completeKey(idempotencyKey, HttpStatus.OK, pendingResponse);
+          return pendingResponse;
+        }
+
+        await stopRenewalTimer();
+        await settleRenewals();
+        const lossAfterRecon = await checkClaimLoss(paymentId);
+        if (lossAfterRecon) return lossAfterRecon;
+
+        // Verify observation facts strictly (Finding 6: canonical secret prefix binding)
+        const obsMatchesId = observation.intentId === knownIntentId;
+        const obsSecretBinds = isValidClientSecretForIntent(observation.clientSecret, knownIntentId);
+        const obsMatchesAmount =
+          typeof observation.amount === 'number' &&
+          Number.isSafeInteger(observation.amount) &&
+          observation.amount === amountInCents;
+        const obsMatchesCurrency =
+          typeof observation.currency === 'string' &&
+          observation.currency.toLowerCase() === currency.toLowerCase();
+        const obsMatchesBookingIntent = observation.linkage?.observedBookingIntentId === dto.bookingIntentId;
+        const obsMatchesPayment = observation.linkage?.observedPaymentId === paymentId;
+        const obsMatchesCustomer =
+          !stripeCustomerId || observation.linkage?.observedStripeCustomerId === stripeCustomerId;
+
+        const observationVerified =
+          obsMatchesId &&
+          obsSecretBinds &&
+          obsMatchesAmount &&
+          obsMatchesCurrency &&
+          obsMatchesBookingIntent &&
+          obsMatchesPayment &&
+          obsMatchesCustomer;
+
+        const needsConfirmation =
+          observation.rawStatus === 'requires_confirmation' ||
+          observation.rawStatus === 'requires_payment_method';
+        if (observationVerified && needsConfirmation && observation.outcome !== 'UNRESOLVED' && observation.outcome !== 'DEFINITIVE_FAILURE') {
+          if (isConfirmedReplay) {
+            const recordResult = await this.providerOperationService.recordReadObservationOutcome(claim, {
+              attemptId: reconAttempt.id,
+              outcome: 'CONFIRMED',
+              eventType: 'PAYMENT_INTENT_OBSERVED',
+              providerObjectId: knownIntentId,
+              amount: amountInCents,
+              currency: currency.toLowerCase(),
+              observedAt: observation.observedAt ?? new Date(),
+              safeEvidence: {
+                providerStatus: observation.rawStatus ?? null,
+                providerEventId: null,
+                evidenceSource: 'AUTHORITATIVE_READ',
+                linkage: {
+                  bookingIntentMatched: true,
+                  offerMatched: false,
+                  passengerSetMatched: false,
+                  itineraryMatched: false,
+                },
+              },
+            });
+
+            if (recordResult.kind === 'EVIDENCE_ONLY') {
+              throw new ConflictException('Workflow claim lost before exposing payment secret');
+            }
+
+            const lossAfterObs = await checkClaimLoss(paymentId);
+            if (lossAfterObs) return lossAfterObs;
+
+            const released = await safeRelease();
+            if (!released) {
+              throw new ConflictException('Workflow claim lost before exposing payment secret');
+            }
+
+            const responseBody: PaymentResponseDto = {
+              paymentId,
+              clientSecret: observation.clientSecret ?? '',
+              status: 'CREATED',
+            };
+            await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+            await this.idempotencyService.completeKey(idempotencyKey, HttpStatus.OK, responseBody);
+            return responseBody;
+          } else {
+            const recordResult = await this.providerOperationService.recordOutcome(claim, {
+              attemptId: reconAttempt.id,
+              outcome: 'CONFIRMED',
+              eventType: 'PAYMENT_INTENT_RECONCILED',
+              providerObjectId: knownIntentId,
+              amount: amountInCents,
+              currency: currency.toLowerCase(),
+              observedAt: observation.observedAt ?? new Date(),
+              safeEvidence: {
+                providerStatus: observation.rawStatus ?? null,
+                providerEventId: null,
+                evidenceSource: 'AUTHORITATIVE_READ',
+                linkage: {
+                  bookingIntentMatched: true,
+                  offerMatched: false,
+                  passengerSetMatched: false,
+                  itineraryMatched: false,
+                },
+              },
+            });
+
+            if (recordResult.kind === 'EVIDENCE_ONLY') {
+              throw new ConflictException('Workflow claim lost before exposing payment secret');
+            }
+
+            await ensureAuthorizationPrepared();
+
+            const lossAfterPrep = await checkClaimLoss(paymentId);
+            if (lossAfterPrep) return lossAfterPrep;
+
+            const released = await safeRelease();
+            if (!released) {
+              throw new ConflictException('Workflow claim lost before exposing payment secret');
+            }
+
+            const responseBody: PaymentResponseDto = {
+              paymentId,
+              clientSecret: observation.clientSecret ?? '',
+              status: 'CREATED',
+            };
+            await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+            await this.idempotencyService.completeKey(idempotencyKey, HttpStatus.CREATED, responseBody);
+            return responseBody;
+          }
+        }
+
+        // Unverified or mismatched facts: record outcome and return stable PENDING
+        if (isConfirmedReplay) {
+          await this.providerOperationService.recordReadObservationOutcome(claim, {
+            attemptId: reconAttempt.id,
+            outcome: observation.outcome === 'DEFINITIVE_FAILURE' ? 'DEFINITIVE_FAILURE' : 'UNRESOLVED',
+            eventType: observation.outcome === 'DEFINITIVE_FAILURE' ? 'PAYMENT_INTENT_FAILED' : 'PAYMENT_INTENT_UNRESOLVED',
+            providerObjectId: knownIntentId,
+            amount: observation.amount ?? null,
+            currency: observation.currency?.toLowerCase() ?? null,
+            observedAt: observation.observedAt ?? new Date(),
+            safeEvidence: {
+              providerStatus: observation.rawStatus ?? null,
+              providerEventId: null,
+              evidenceSource: 'AUTHORITATIVE_READ',
+              linkage: {
+                bookingIntentMatched: obsMatchesBookingIntent,
+                offerMatched: false,
+                passengerSetMatched: false,
+                itineraryMatched: false,
+              },
+            },
+          });
+        } else {
+          await this.providerOperationService.recordOutcome(claim, {
+            attemptId: reconAttempt.id,
+            outcome: observation.outcome === 'DEFINITIVE_FAILURE' ? 'DEFINITIVE_FAILURE' : 'UNRESOLVED',
+            eventType: observation.outcome === 'DEFINITIVE_FAILURE' ? 'PAYMENT_INTENT_FAILED' : 'PAYMENT_INTENT_UNRESOLVED',
+            providerObjectId: knownIntentId,
+            amount: observation.amount ?? null,
+            currency: observation.currency?.toLowerCase() ?? null,
+            observedAt: observation.observedAt ?? new Date(),
+            safeEvidence: {
+              providerStatus: observation.rawStatus ?? null,
+              providerEventId: null,
+              evidenceSource: 'AUTHORITATIVE_READ',
+              linkage: {
+                bookingIntentMatched: obsMatchesBookingIntent,
+                offerMatched: false,
+                passengerSetMatched: false,
+                itineraryMatched: false,
+              },
+            },
+          });
+        }
+
+        await safeRelease();
+        const pendingResponse: PaymentResponseDto = {
+          paymentId,
+          clientSecret: '',
+          status: 'PENDING',
+        };
+        await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+        await this.idempotencyService.completeKey(idempotencyKey, HttpStatus.OK, pendingResponse);
+        return pendingResponse;
+      }
+
+      // 5. Fresh Dispatch: Prepare attempt before provider invocation (outside DB transaction)
+      // A prior process may have stopped after reservation but before dispatch.
+      // Never attach today's selection to an unbound or stale reservation.
+      let attempt = preparedAttempt;
+      if (!attempt) {
+        const boundIntent = await this.prisma.bookingIntent.findUnique({
+          where: {
+            ...expectedIntent(new Date()),
+            status: 'AWAITING_PAYMENT',
+            paymentAttemptCount: targetAttemptNumber,
+          },
+          select: { id: true },
+        });
+        if (
+          !boundIntent ||
+          validatedAncillary ||
+          currentPayment?.status !== 'RESERVED' ||
+          currentPayment.stripePaymentIntentId !== null ||
+          currentOperation?.status !== 'NOT_STARTED'
+        ) throw new ConflictException('Payment reservation is not ready for dispatch');
+        attempt = await this.providerOperationService.prepareAttempt(claim, {
+          operationId: operation.id,
+          kind: 'DISPATCH',
+          requestFingerprint: intentFingerprint(paymentId),
+        });
+      }
+
+      // Invocation control with dispatch boundary recheck/renewal
+      const control: PortInvocationControl = {
+        beforeInvoke: async () => {
+          triggerRenewal();
+          await settleRenewals();
+          if (claimLost) {
+            throw new ConflictException('Workflow claim lease expired while waiting in dispatch queue');
+          }
+        },
+        idempotencyKey: `${dto.bookingIntentId}:${paymentId}`,
+        attemptId: attempt.id,
+        operationId: operation.id,
+        claimFence: claim.fence,
+      };
+
+      const input: CreatePaymentIntentInput = {
+        paymentId,
+        bookingIntentId: dto.bookingIntentId,
+        idempotencyKey: `${dto.bookingIntentId}:${paymentId}`,
+        amount: amountInCents,
+        currency,
+        stripeCustomerId,
+        metadata: {
+          bookingIntentId: dto.bookingIntentId,
+          paymentId,
+        },
+      };
+
+      // 6. Invoke provider port
+      let gatewayOutcome: CreatePaymentIntentOutcome;
+      try {
+        if (!this.paymentGateway.createPaymentIntent) {
+          throw new InternalServerErrorException('Payment gateway createPaymentIntent is unavailable');
+        }
+        gatewayOutcome = await this.paymentGateway.createPaymentIntent(input, control);
+      } catch (dispatchError) {
+        await stopRenewalTimer();
+        await settleRenewals();
+        if (
+          claimLost ||
+          (dispatchError instanceof ConflictException &&
+            dispatchError.message.includes('lease expired'))
+        ) {
+          const pendingLoss = await checkClaimLoss(paymentId);
+          if (pendingLoss) return pendingLoss;
+        }
+
+        gatewayOutcome = {
+          outcome: 'UNRESOLVED',
+          intentId: null,
+          clientSecret: null,
+          observedAt: new Date(),
+          provenance: {
+            provider: 'STRIPE',
+            source: 'HTTP_RESPONSE',
+            observedAt: new Date(),
+            attemptId: attempt.id,
+            operationId: operation.id,
+            claimFence: claim.fence,
+          },
+          linkage: {
+            observedStripeCustomerId: null,
+            observedBookingIntentId: null,
+            observedPaymentId: null,
+          },
+          errorMessage: dispatchError instanceof Error ? dispatchError.message : String(dispatchError),
+        };
+      }
+
+      await stopRenewalTimer();
+      await settleRenewals();
+
+      // 7. Verify raw facts strictly against expected
+      const validIntentId =
+        typeof gatewayOutcome.intentId === 'string' && gatewayOutcome.intentId.startsWith('pi_')
+          ? gatewayOutcome.intentId
+          : null;
+      const hasValidIntentId = validIntentId !== null;
+      const hasClientSecret = isValidClientSecretForIntent(gatewayOutcome.clientSecret, validIntentId);
+      const matchesAmount =
+        typeof gatewayOutcome.amount === 'number' &&
+        Number.isSafeInteger(gatewayOutcome.amount) &&
+        gatewayOutcome.amount === amountInCents;
+      const matchesCurrency =
+        typeof gatewayOutcome.currency === 'string' &&
+        gatewayOutcome.currency.toLowerCase() === currency.toLowerCase();
+      const linkage = gatewayOutcome.linkage;
+      const matchesBookingIntent = linkage?.observedBookingIntentId === dto.bookingIntentId;
+      const matchesPayment = linkage?.observedPaymentId === paymentId;
+      const matchesCustomer =
+        !stripeCustomerId || linkage?.observedStripeCustomerId === stripeCustomerId;
+
+      const factsConsistent =
+        hasValidIntentId &&
+        hasClientSecret &&
+        matchesAmount &&
+        matchesCurrency &&
+        matchesBookingIntent &&
+        matchesPayment &&
+        matchesCustomer;
+
+      const normalizedOutcome =
+        factsConsistent && gatewayOutcome.outcome === 'CONFIRMED'
+          ? 'CONFIRMED'
+          : gatewayOutcome.outcome === 'DEFINITIVE_FAILURE'
+            ? 'DEFINITIVE_FAILURE'
+            : 'UNRESOLVED';
+
+      // 8. Record outcome under claim fence
+      await settleRenewals();
+      const recordResult = await this.providerOperationService.recordOutcome(claim, {
+        evidenceOnly: claimLost,
+        attemptId: attempt.id,
+        outcome: normalizedOutcome,
+        eventType:
+          normalizedOutcome === 'CONFIRMED'
+            ? 'PAYMENT_INTENT_CREATED'
+            : normalizedOutcome === 'DEFINITIVE_FAILURE'
+              ? 'PAYMENT_INTENT_FAILED'
+              : 'PAYMENT_INTENT_UNRESOLVED',
+        providerObjectId: normalizedOutcome === 'CONFIRMED' ? gatewayOutcome.intentId : null,
+        amount: gatewayOutcome.amount ?? null,
+        currency: gatewayOutcome.currency ? gatewayOutcome.currency.toLowerCase() : null,
+        observedAt: gatewayOutcome.observedAt ?? new Date(),
+        safeEvidence: {
+          providerStatus: gatewayOutcome.rawStatus ?? null,
+          providerEventId: gatewayOutcome.provenance?.providerEventId ?? null,
+          evidenceSource: 'HTTP_RESPONSE',
+          linkage: {
+            bookingIntentMatched: matchesBookingIntent,
+            offerMatched: false,
+            passengerSetMatched: false,
+            itineraryMatched: false,
+          },
+        },
+      });
+
+      if (recordResult.kind === 'EVIDENCE_ONLY') {
+        const pendingLoss = await checkClaimLoss(paymentId);
+        if (pendingLoss) return pendingLoss;
+        throw new ConflictException('Workflow claim lost before exposing payment secret');
+      }
+
+      if (normalizedOutcome === 'CONFIRMED') {
+        const lossBeforeAuth = await checkClaimLoss(paymentId);
+        if (lossBeforeAuth) return lossBeforeAuth;
+
+        // 9. Finding 4: Record authorization preparation before browser Stripe confirmation
+        await ensureAuthorizationPrepared();
+
+        const lossAfterAuth = await checkClaimLoss(paymentId);
+        if (lossAfterAuth) return lossAfterAuth;
+
+        // Finding 1: Release claim lease with loss check before returning secret
+        const released = await safeRelease();
+        if (!released) {
+          throw new ConflictException('Workflow claim lost before exposing payment secret');
+        }
+
+        await this.auditService.createLog(this.prisma, {
+          userId,
+          action: 'payment_created',
+          resourceType: 'Payment',
+          resourceId: paymentId,
+          ipAddress,
+          metadata: {
+            bookingIntentId: dto.bookingIntentId,
+            amount: amountInCents,
+            attemptNumber: targetAttemptNumber,
+          },
+        });
+
+        const responseBody: PaymentResponseDto = {
+          paymentId,
+          clientSecret: gatewayOutcome.clientSecret ?? '',
+          status: 'CREATED',
+        };
+        await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+        await this.idempotencyService.completeKey(
+          idempotencyKey,
+          HttpStatus.CREATED,
+          responseBody,
+        );
+        return responseBody;
+      }
+
+      await safeRelease();
+
+      const pendingResponse: PaymentResponseDto = {
+        paymentId,
+        clientSecret: '',
+        status: 'PENDING',
+      };
+      await this.idempotencyService.updateRecoveryPoint(idempotencyKey, 'started');
+      await this.idempotencyService.completeKey(idempotencyKey, HttpStatus.OK, pendingResponse);
+      return pendingResponse;
+    } finally {
+      await stopRenewalTimer();
+      try {
+        await safeRelease();
+      } catch {
+        // Ignore secondary errors on release
+      }
+    }
+  }
+
   /**
    * Retrieve payment and booking status
    */
@@ -884,4 +2049,3 @@ export class PaymentService {
     };
   }
 }
-
