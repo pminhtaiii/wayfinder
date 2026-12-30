@@ -19,8 +19,7 @@ const t093Secrets = {
 };
 
 const nextAuthSecret =
-  process.env.NEXTAUTH_SECRET ||
-  (t093RealFlow ? t093Secrets.jwt : 'test_secret');
+  process.env.NEXTAUTH_SECRET || (t093RealFlow ? t093Secrets.jwt : 'test_secret');
 process.env.NEXTAUTH_SECRET = nextAuthSecret;
 
 const frontendEnv = {
@@ -38,6 +37,11 @@ const frontendEnv = {
 
 export default defineConfig({
   testDir: './',
+  testIgnore: [
+    '**/fulfillment-recovery.spec.ts',
+    '**/fulfillment-startup.spec.ts',
+    '**/fulfillment-stripe-client.spec.ts',
+  ],
   fullyParallel: false,
   workers: 1,
   timeout: 60000,

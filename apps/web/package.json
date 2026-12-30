@@ -12,6 +12,7 @@
     "test": "playwright test --config=tests/playwright.config.ts",
     "test:interface": "node scripts/run-playwright.mjs interface",
     "test:checkout": "playwright test --config=tests/playwright.checkout.config.ts",
+    "test:route-contracts": "node scripts/run-node-tests.mjs routes",
     "test:system": "node scripts/run-playwright.mjs system",
     "test:characterization": "playwright test tests/characterization/ --config=tests/playwright.config.ts",
     "test:compatibility": "tsx --test lib/server/flight-search.spec.ts lib/server/booking-management.spec.ts tests/handoff-checkout-proxy.unit.ts tests/supplier-identity-injection.unit.ts"

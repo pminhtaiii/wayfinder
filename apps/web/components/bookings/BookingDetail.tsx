@@ -15,6 +15,7 @@ import { ItineraryChangeSummary } from '@/components/bookings/ItineraryChangeSum
 import { ItineraryRevisionHistory } from '@/components/bookings/ItineraryRevisionHistory';
 import { BookingProcessingState } from '@/components/bookings/BookingProcessingState';
 import { BookingFailureState } from '@/components/bookings/BookingFailureState';
+import { canRequestCancellationQuote } from './cancellation-quote';
 
 type BookingDetailProps = {
   booking: BookingDetailView | null;
@@ -98,6 +99,8 @@ export function BookingDetail({ booking: initialBooking }: BookingDetailProps) {
 
   const handleOpenCancelModal = async () => {
     if (!booking) return;
+    setQuote(null);
+    setConfirmCancel(false);
     setShowCancelModal(true);
     setLoadingQuote(true);
     setError(null);
@@ -209,9 +212,7 @@ export function BookingDetail({ booking: initialBooking }: BookingDetailProps) {
   const segments = booking.itinerary?.segments ?? [];
   const passengers = booking.passengers ?? [];
 
-  const isCancellable =
-    booking.status === 'CONFIRMED' &&
-    Boolean(booking.cancellation?.deadline && new Date(booking.cancellation.deadline) > new Date());
+  const isCancellable = canRequestCancellationQuote(booking);
 
   const activeDisruptionStatus =
     (booking.disruption?.status as DisruptionStatus) ?? DisruptionStatus.NONE;

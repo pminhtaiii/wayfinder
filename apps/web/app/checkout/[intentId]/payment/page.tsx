@@ -1,4 +1,6 @@
-import { protectCheckoutRoute, fetchBookingIntent } from '@/lib/checkout';
+import { PaymentFormClient } from '@/components/checkout/PaymentFormClient';
+import { checkoutStripeKey } from '@/lib/server/checkout-public-config';
+import { fetchAncillaryCatalog, protectCheckoutRoute, fetchBookingIntent } from '@/lib/checkout';
 import { Header } from '@/components/layout/Header';
 import Link from 'next/link';
 
@@ -83,6 +85,13 @@ export default async function PaymentPage({ params }: Props) {
     );
   }
 
+  const key = checkoutStripeKey();
+  const enabled = process.env.FEATURE_FLAG_FULFILLMENT_RECOVERY === 'true' && Boolean(key);
+  const response =
+    enabled && intent.status !== 'CONFIRMED'
+      ? await fetchAncillaryCatalog(intentId, accessToken).catch(() => null)
+      : null;
+  const catalog = response?.data?.intentId === intentId ? response.data : null;
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <Header />
@@ -106,79 +115,29 @@ export default async function PaymentPage({ params }: Props) {
               Flight total ({intent.flight.origin} to {intent.flight.destination})
             </span>
             <span className="text-3xl font-extrabold text-text-primary">
-              {intent.confirmedPrice} {intent.currency}
+              {catalog?.selection.totals.estimatedGrandTotal ?? intent.confirmedPrice}{' '}
+              {catalog?.selection.totals.currency ?? intent.currency}
             </span>
           </div>
         </div>
 
-        {/* Placeholder Payment Form */}
-        <div className="card space-y-6">
-          <h2 className="text-lg font-semibold text-text-primary">
-            Credit Card Payment Placeholder
-          </h2>
-
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">
-                Cardholder Name
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. Jane Doe"
-                disabled
-                className="form-input w-full bg-secondary cursor-not-allowed opacity-70"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">
-                Card Number
-              </label>
-              <input
-                type="text"
-                placeholder="•••• •••• •••• ••••"
-                disabled
-                className="form-input w-full bg-secondary cursor-not-allowed opacity-70"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">
-                  Expiration Date
-                </label>
-                <input
-                  type="text"
-                  placeholder="MM / YY"
-                  disabled
-                  className="form-input w-full bg-secondary cursor-not-allowed opacity-70"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">CVV</label>
-                <input
-                  type="text"
-                  placeholder="•••"
-                  disabled
-                  className="form-input w-full bg-secondary cursor-not-allowed opacity-70"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="p-4 bg-bg-pending text-text-pending text-xs rounded border border-secondary-border">
-            Standard payment gateway integration (Stripe, card tokens) will be wired in Phase 2.
-            This step operates as a mock confirmation interface for testing during Phase 0.
-          </div>
-        </div>
-
-        {/* Navigation CTAs */}
-        <div className="flex justify-between items-center pt-4">
-          <Link href={`/checkout/${intentId}/review`} className="btn-secondary px-6 py-2.5">
-            Back to Review
-          </Link>
-          <button disabled className="btn-primary px-8 py-3 cursor-not-allowed opacity-50">
-            Pay Now (Coming Soon)
-          </button>
-        </div>
+        {intent.status === 'CONFIRMED' ? (
+          <p role="status">Booking confirmed.</p>
+        ) : enabled && key ? (
+          <PaymentFormClient
+            key={intentId}
+            intentId={intentId}
+            selectionId={catalog?.selectionId ?? null}
+            version={catalog?.selectionVersion ?? 0}
+            canCreate={Boolean(catalog)}
+            publishableKey={key}
+          />
+        ) : (
+          <p role="status">Card payment is unavailable for this booking.</p>
+        )}
+        <Link href={`/checkout/${intentId}/review`} className="btn-secondary px-6 py-2.5">
+          Back to Review
+        </Link>
       </main>
     </div>
   );
