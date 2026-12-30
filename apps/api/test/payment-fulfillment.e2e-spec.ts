@@ -12,7 +12,6 @@ import { PrismaService } from '@/prisma/prisma.service';
 import { JwtService } from '@nestjs/jwt';
 import { StripeService } from '@/common/stripe.service';
 import { DuffelOrderAdapter } from '@/supplier/order/duffel-order.adapter';
-import { DuffelCancellationService } from '@/supplier/order/duffel-cancellation.service';
 import { DuffelRecoveryService } from '@/supplier/order/duffel-recovery.service';
 import { HttpExceptionFilter } from '@/common/filters/http-exception.filter';
 import { PaymentIdempotencyService } from '@/idempotency/payment-idempotency.service';
@@ -90,7 +89,6 @@ describe('Payment Fulfillment (E2E Characterization)', () => {
   let jwtService: JwtService;
   let stripeService: StripeService;
   let duffelOrderAdapter: DuffelOrderAdapter;
-  let duffelCancellationService: DuffelCancellationService;
   let duffelRecoveryService: DuffelRecoveryService;
   let idempotencyService: PaymentIdempotencyService;
   let bookingLifecycleService: BookingLifecycleService;
@@ -121,7 +119,6 @@ describe('Payment Fulfillment (E2E Characterization)', () => {
     jwtService = moduleFixture.get<JwtService>(JwtService);
     stripeService = moduleFixture.get<StripeService>(StripeService);
     duffelOrderAdapter = moduleFixture.get<DuffelOrderAdapter>(DuffelOrderAdapter);
-    duffelCancellationService = moduleFixture.get<DuffelCancellationService>(DuffelCancellationService);
     duffelRecoveryService = moduleFixture.get<DuffelRecoveryService>(DuffelRecoveryService);
     idempotencyService = moduleFixture.get<PaymentIdempotencyService>(PaymentIdempotencyService);
     bookingLifecycleService = moduleFixture.get<BookingLifecycleService>(BookingLifecycleService);
@@ -1251,7 +1248,7 @@ describe('Payment Fulfillment (E2E Characterization)', () => {
       });
 
       const cancelHoldSpy = jest.spyOn(stripeService, 'cancelPaymentIntent');
-      const cancelOrderSpy = jest.spyOn(duffelCancellationService, 'cancelOrder');
+      const cancelOrderSpy = jest.spyOn(duffelOrderAdapter, 'cancelOrder');
 
       await request(app.getHttpServer())
         .post('/api/bookings/payment/confirm')
@@ -1599,7 +1596,7 @@ describe('Payment Fulfillment (E2E Characterization)', () => {
         .mockRejectedValue(new Error('Network socket hangup during capture'));
 
       const cancelHoldSpy = jest.spyOn(stripeService, 'cancelPaymentIntent');
-      const cancelOrderSpy = jest.spyOn(duffelCancellationService, 'cancelOrder');
+      const cancelOrderSpy = jest.spyOn(duffelOrderAdapter, 'cancelOrder');
 
       const res = await request(app.getHttpServer())
         .post('/api/bookings/payment/confirm')
@@ -1657,9 +1654,10 @@ describe('Payment Fulfillment (E2E Characterization)', () => {
         .mockRejectedValue(new Error('Card declined on capture'));
 
       // Human approval 2026-10-02: return an explicit provider confirmation for the successful-cancellation assertions.
-      const cancelOrderSpy = jest.spyOn(duffelCancellationService, 'cancelOrder').mockResolvedValue({
-        success: true,
-        orderId: 'cancel_confirmed',
+      const cancelOrderSpy = jest.spyOn(duffelOrderAdapter, 'cancelOrder').mockResolvedValue({
+        id: 'cancel_confirmed',
+        order_id: mockOrder.id,
+        confirmed_at: new Date().toISOString(),
         status: 'CANCELLED',
       });
       const cancelHoldSpy = jest.spyOn(stripeService, 'cancelPaymentIntent').mockResolvedValue({
@@ -1717,9 +1715,10 @@ describe('Payment Fulfillment (E2E Characterization)', () => {
         .mockRejectedValue(new Error('Card declined on capture'));
 
       // Human approval 2026-10-02: return an explicit provider confirmation for the successful-cancellation assertions.
-      const cancelOrderSpy = jest.spyOn(duffelCancellationService, 'cancelOrder').mockResolvedValue({
-        success: true,
-        orderId: 'cancel_confirmed',
+      const cancelOrderSpy = jest.spyOn(duffelOrderAdapter, 'cancelOrder').mockResolvedValue({
+        id: 'cancel_confirmed',
+        order_id: mockOrder.id,
+        confirmed_at: new Date().toISOString(),
         status: 'CANCELLED',
       });
       const cancelHoldSpy = jest.spyOn(stripeService, 'cancelPaymentIntent').mockResolvedValue({
@@ -1773,7 +1772,7 @@ describe('Payment Fulfillment (E2E Characterization)', () => {
         .spyOn(stripeService, 'capturePaymentIntent')
         .mockRejectedValue(new Error('Capture socket dropped'));
 
-      const cancelOrderSpy = jest.spyOn(duffelCancellationService, 'cancelOrder');
+      const cancelOrderSpy = jest.spyOn(duffelOrderAdapter, 'cancelOrder');
       const cancelHoldSpy = jest.spyOn(stripeService, 'cancelPaymentIntent');
 
       const res = await request(app.getHttpServer())
@@ -1870,7 +1869,7 @@ describe('Payment Fulfillment (E2E Characterization)', () => {
         .mockRejectedValue(new Error('Disk I/O failure during updateToConfirmed'));
 
       const cancelHoldSpy = jest.spyOn(stripeService, 'cancelPaymentIntent');
-      const cancelOrderSpy = jest.spyOn(duffelCancellationService, 'cancelOrder');
+      const cancelOrderSpy = jest.spyOn(duffelOrderAdapter, 'cancelOrder');
 
       await request(app.getHttpServer())
         .post('/api/bookings/payment/confirm')
