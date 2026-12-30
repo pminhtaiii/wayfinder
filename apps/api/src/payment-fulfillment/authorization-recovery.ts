@@ -107,7 +107,11 @@ export async function recoverAuthorization({
         currentPaymentId: payment.id,
         currentPayment: { status: payment.status, stripePaymentIntentId: intentId },
         operations: {
-          none: { paymentId: payment.id, purpose: { in: ['ORDER_CREATE', 'CAPTURE'] } },
+          none: {
+            paymentId: payment.id,
+            purpose: { in: ['ORDER_CREATE', 'CAPTURE'] },
+            status: { not: 'NOT_STARTED' },
+          },
         },
         bookingIntent: {
           status: 'AWAITING_PAYMENT',

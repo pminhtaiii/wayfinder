@@ -85,16 +85,33 @@ async function seed(journal: Journal, simulator: Simulator, phase: Phase) {
     kind: 'DISPATCH',
     requestFingerprint: 'sha256:order',
   });
+  const supplierOrderId = 'ord_controlled';
   const previous = await operations.recordOutcome(claim, {
     attemptId: orderDispatch.id,
     outcome: releasing ? 'DEFINITIVE_FAILURE' : 'CONFIRMED',
-    eventType: releasing ? 'supplier_rejected' : 'duffel_order_created',
-    providerObjectId: releasing ? null : 'ord_controlled',
+    eventType: 'supplier_create_observed',
+    providerObjectId: releasing ? null : supplierOrderId,
     amount: null,
     currency: null,
     observedAt: new Date(),
     safeEvidence: null,
   });
+  expect(previous.kind).toBe('ADVANCED');
+  if (!releasing) {
+    // The journal observation and the saga's verified order snapshot are separate events.
+    await client.paymentEvent.create({
+      data: {
+        paymentId,
+        eventType: 'duffel_order_created',
+        previousStatus: 'AUTHORIZED',
+        newStatus: 'AUTHORIZED',
+        amount: 42000,
+        source: 'API',
+        createdBy: userId,
+        metadata: { id: supplierOrderId, bookingReference: 'TEST01' },
+      },
+    });
+  }
   const { id: operationId } = await operations.getOrCreateOperation(claim, {
     provider: 'STRIPE',
     purpose: releasing ? 'AUTHORIZATION_RELEASE' : 'CAPTURE',
