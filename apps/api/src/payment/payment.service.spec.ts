@@ -816,6 +816,26 @@ describe('PaymentService', () => {
       });
     });
 
+    it.each(['FAILED', 'EXPIRED', 'CANCELLED'])(
+      'allows a second legacy attempt after the first is %s',
+      async (status) => {
+        const intent = {
+          id: dto.bookingIntentId, userId, status: 'AWAITING_PAYMENT',
+          paymentAttemptCount: 1, confirmedPrice: 100, currency: 'USD',
+        };
+        mockPrisma.bookingIntent.findUnique.mockResolvedValue(intent);
+        mockPrisma.$queryRaw.mockResolvedValue([intent]);
+        mockPrisma.payment.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ status });
+        mockPrisma.payment.create.mockResolvedValue({ id: 'payment-2', status: 'CREATED' });
+
+        await expect(service.createPayment(dto, idempotencyKey, userId, ipAddress))
+          .resolves.toMatchObject({ paymentId: 'payment-2', status: 'CREATED' });
+        expect(mockPrisma.payment.create).toHaveBeenCalledWith(expect.objectContaining({
+          data: expect.objectContaining({ attemptNumber: 2 }),
+        }));
+      },
+    );
+
     it('should proceed with incrementing booking intent count and creating payment when no payment exists', async () => {
       mockPrisma.payment.findFirst.mockResolvedValue(null);
       mockPrisma.payment.create.mockResolvedValue({

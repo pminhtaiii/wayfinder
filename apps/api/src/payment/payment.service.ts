@@ -539,7 +539,11 @@ export class PaymentService {
             where: { bookingIntentId: txIntent.id, attemptNumber: txIntent.paymentAttemptCount },
             select: { status: true },
           });
-          if (previous?.status !== PaymentStatus.FAILED) {
+          if (
+            previous?.status !== PaymentStatus.FAILED &&
+            previous?.status !== PaymentStatus.EXPIRED &&
+            previous?.status !== PaymentStatus.CANCELLED
+          ) {
             throw new ConflictException('Payment attempt already in progress');
           }
         }
