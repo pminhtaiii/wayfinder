@@ -1,0 +1,11 @@
+{
+  "rootDir": "../src",
+  "testEnvironment": "node",
+  "testTimeout": 180000,
+  "testRegex": "/payment-fulfillment/(fulfillment-workflow.repository|provider-operation.service)\\.spec\\.ts$",
+  "transform": { "^.+\\.(t|j)s$": "ts-jest" },
+  "moduleNameMapper": {
+    "^@/(.*)$": "<rootDir>/$1",
+    "^@shared/(.*)$": "<rootDir>/../../../packages/shared/src/$1"
+  }
+}
