@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
-import type { PrismaService } from '@/prisma/prisma.service';
+
+type AirportReader = Pick<Prisma.TransactionClient, 'airport'>;
 
 const localTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
 
@@ -38,24 +39,20 @@ function code(airport: unknown): string {
   return record(airport) && typeof airport.iataCode === 'string' ? airport.iataCode : '';
 }
 
-export async function detailTimes(
-  prisma: PrismaService,
-  snapshot: Prisma.JsonValue,
-  departureAt: Date | null,
-) {
-  const original = { flightSnapshot: snapshot, departureAt, complete: true };
-  if (!record(snapshot) || !Array.isArray(snapshot.segments)) return original;
+export async function airportZones(prisma: AirportReader, snapshots: Prisma.JsonValue[]) {
   const codes = new Set<string>();
-  for (const segment of snapshot.segments) {
-    if (!record(segment)) continue;
-    if (typeof segment.departureAt === 'string' && localTime.test(segment.departureAt)) {
-      codes.add(code(segment.departureAirport));
-    }
-    if (typeof segment.arrivalAt === 'string' && localTime.test(segment.arrivalAt)) {
-      codes.add(code(segment.arrivalAirport));
+  for (const snapshot of snapshots) {
+    if (!record(snapshot) || !Array.isArray(snapshot.segments)) continue;
+    for (const segment of snapshot.segments) {
+      if (!record(segment)) continue;
+      for (const side of ['departure', 'arrival'] as const) {
+        const value = segment[side + 'At'];
+        if (typeof value === 'string' && localTime.test(value)) {
+          codes.add(code(segment[side + 'Airport']));
+        }
+      }
     }
   }
-  if (!codes.size) return original;
   codes.delete('');
   const airports = codes.size
     ? await prisma.airport.findMany({
@@ -63,7 +60,46 @@ export async function detailTimes(
         select: { iataCode: true, timezone: true },
       })
     : [];
-  const zones = new Map(airports.map((airport) => [airport.iataCode, airport.timezone]));
+  return new Map(airports.map((airport) => [airport.iataCode, airport.timezone]));
+}
+
+export async function completionTime(
+  prisma: AirportReader,
+  booking: {
+    currentFinalArrivalAt: Date | null;
+    departureAt: Date | null;
+    flightSnapshot: Prisma.JsonValue;
+  },
+) {
+  if (booking.currentFinalArrivalAt) return booking.currentFinalArrivalAt;
+  const snapshot = booking.flightSnapshot;
+  const first = record(snapshot) && Array.isArray(snapshot.segments) && snapshot.segments[0];
+  if (
+    !record(first) ||
+    typeof first.departureAt !== 'string' ||
+    !localTime.test(first.departureAt)
+  ) {
+    return booking.departureAt;
+  }
+  return (await detailTimes(prisma, { segments: [first] }, booking.departureAt)).departureAt;
+}
+
+export async function detailTimes(
+  prisma: AirportReader,
+  snapshot: Prisma.JsonValue,
+  departureAt: Date | null,
+) {
+  return resolveTimes(await airportZones(prisma, [snapshot]), snapshot, departureAt);
+}
+
+export function resolveTimes(
+  zones: ReadonlyMap<string, string | null>,
+  snapshot: Prisma.JsonValue,
+  departureAt: Date | null,
+) {
+  if (!record(snapshot) || !Array.isArray(snapshot.segments)) {
+    return { flightSnapshot: snapshot, departureAt, complete: true };
+  }
   let complete = true;
   const segments = snapshot.segments.map((segment, index) => {
     if (!record(segment)) return segment;
