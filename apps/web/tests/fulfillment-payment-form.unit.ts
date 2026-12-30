@@ -1,6 +1,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { paymentState, authorizeCard } from '../components/checkout/payment-state';
+import {
+  paymentState,
+  authorizeCard,
+  canResumeCard,
+  readReservation,
+  paymentCommand,
+} from '../components/checkout/payment-state';
+
+test('only unfinished creation reopens card entry and reuses the exact request after reload', () => {
+  const request = paymentCommand('intent-1', 'selection-1', 2);
+  const saved = JSON.stringify({ paymentId: 'pay-1', selectionId: 'selection-1', version: 2 });
+  const reservation = readReservation(saved);
+  assert.ok(reservation);
+  assert.deepEqual(
+    paymentCommand('intent-1', reservation.selectionId, reservation.version),
+    request,
+  );
+  const payment = { paymentId: 'pay-1', status: 'CREATED' };
+  assert.equal(canResumeCard(reservation, payment), true);
+  assert.equal(canResumeCard(reservation, { ...payment, status: 'PENDING' }), false);
+  assert.equal(canResumeCard(reservation, { ...payment, paymentId: 'other' }), false);
+  assert.equal(canResumeCard(reservation, { ...payment, bookingIntentStatus: 'CONFIRMED' }), false);
+  assert.equal(canResumeCard(readReservation('pay-1'), payment), false);
+});
 
 test('a captured payment alone never confirms the booking on reload', () => {
   assert.equal(paymentState('SUCCEEDED', 'PROCESSING'), 'pending');
