@@ -35,6 +35,7 @@ type SeatTier =
   | 'first';
 
 type Props = {
+  apiUrl: string;
   data: AncillaryCatalogPayload;
   intentId: string;
   accessToken: string;
@@ -111,7 +112,7 @@ function handleTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>): void {
   tabs[nextIndex].click();
 }
 
-export function AncillarySelectionClient({ data, intentId, accessToken }: Props): JSX.Element {
+export function AncillarySelectionClient({ apiUrl, data, intentId, accessToken }: Props): JSX.Element {
   const router = useRouter();
   const searchParams = useSearchParams();
   const service = searchParams.get('service') === 'baggage' ? 'baggage' : 'seats';
@@ -240,7 +241,7 @@ export function AncillarySelectionClient({ data, intentId, accessToken }: Props)
     setError(null);
     try {
       const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/bookings/intent/${intentId}/ancillaries?refresh=true`,
+        `${apiUrl}/api/bookings/intent/${intentId}/ancillaries?refresh=true`,
         {
           headers: { Authorization: `Bearer ${accessToken}` },
         },
@@ -285,7 +286,7 @@ export function AncillarySelectionClient({ data, intentId, accessToken }: Props)
     commitKeyRef.current = idempotencyKey;
     try {
       const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/bookings/intent/${intentId}/ancillaries`,
+        `${apiUrl}/api/bookings/intent/${intentId}/ancillaries`,
         {
           method: 'PUT',
           headers: {

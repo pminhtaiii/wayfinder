@@ -2,6 +2,28 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { apiAuthOptions, authOptions } from './auth.ts';
 
+test('credentials use the auth server when search has a separate fixture', async (t) => {
+  const original = process.env;
+  process.env = {
+    ...original,
+    AUTH_API_URL: 'http://127.0.0.1:3001',
+    API_URL: 'http://127.0.0.1:3101',
+  };
+  t.after(() => {
+    process.env = original;
+  });
+  let target: unknown;
+  t.mock.method(globalThis, 'fetch', async (url: unknown) => {
+    target = url;
+    return Response.json({});
+  });
+  const provider = authOptions.providers[0] as unknown as {
+    options: { authorize(credentials: { email: string; password: string }): Promise<unknown> };
+  };
+  await provider.options.authorize({ email: 'test@example.invalid', password: 'synthetic' });
+  assert.equal(target, 'http://127.0.0.1:3001/api/auth/login');
+});
+
 test('server-rendered sessions keep credentials accessible but out of serialized data', async () => {
   const token = { id: 'traveler-1', accessToken: 'synthetic-session-credential' };
   const input = () => ({

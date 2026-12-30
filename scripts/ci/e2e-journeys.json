@@ -1,0 +1,63 @@
+{
+  "checkout": {
+    "checkout.pipeline.ts": [
+      "handoff stays server-side until a validated intent succeeds exactly once",
+      "a revised chat fare survives refresh after the handoff is consumed"
+    ]
+  },
+  "booking": {
+    "system/profile-ownership.spec.ts": [
+      "saved traveler details survive sign-in but a logged-out session loses access",
+      "a stale tab cannot overwrite the latest traveler revision",
+      "another traveler cannot read or modify a profile by supplying owner identifiers"
+    ],
+    "system/search-intent.spec.ts": [
+      "the selected fare and single passenger survive checkout reload for the signed-in owner",
+      "a client-supplied total is rejected before intent creation",
+      "an increase after passenger entry requires renewed consent before checkout advances",
+      "an expired selection sends the owner back to search without an intent"
+    ],
+    "system/cancellation-refund.spec.ts": [
+      "a foreign account and an expired quote cannot cancel a confirmed booking",
+      "the quoted refund survives reload and replay with a single credit",
+      "a declined refund still requires attention after reload",
+      "only distinct signed settlements cover the refund obligation"
+    ]
+  },
+  "replay": {
+    "system/chat-replay.spec.ts": [
+      "a reloaded handoff refuses another account and the losing checkout can restart"
+    ]
+  },
+  "intake": {
+    "chat-booking-readiness.spec.ts": [
+      "ACTION_REQUIRED SSE event renders BookingActionCard with missing field reasons and passenger groupings",
+      "\"Complete profile\" navigates to /profile with validated returnTo parameter",
+      "multi-passenger action card navigates directly to /checkout/passengers with offerId and returnTo",
+      "negative privacy assertion - zero passenger PII in chat DOM, storage, or console logs",
+      "fail-closed security assertion - malicious value-bearing payloads are rejected with 0 cards rendered",
+      "profile correction and safe return-and-retry flow"
+    ],
+    "chat-direct-stream.spec.ts": [
+      "confirms retired /api/chat/stream proxy route returns 404",
+      "sends direct bearer auth to the agent URL and reuses the done session",
+      "rejects identifier-bearing handoff, then preserves selection and reconnect continuity"
+    ],
+    "chat-checkout-handoff.spec.ts": [
+      "rejects an unauthenticated handoff bootstrap",
+      "rejects malformed and non-contract handoff bodies",
+      "rejects missing, malformed, and non-identical origins",
+      "should render strict checkout card from ACTION_HANDOFF event",
+      "keeps legacy ACTION_REQUIRED separate from checkout handoff",
+      "should submit CSRF/origin-protected POST bootstrap and redirect cleanly",
+      "should set HttpOnly/Secure/SameSite cookie on bootstrap",
+      "should enforce browser-storage privacy",
+      "keeps the handoff credential out of browser URLs, logs, storage, and redirect targets"
+    ]
+  },
+  "chat": {
+    "chat-t093-real-flow.spec.ts": [
+      "completes signed search through one token-only consumed intent"
+    ]
+  }
+}

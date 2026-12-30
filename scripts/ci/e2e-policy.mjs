@@ -7,6 +7,19 @@ import { appendFileSync, readFileSync } from 'node:fs';
 const guarded =
   /^(?:apps\/(?:web\/(?:tests\/|scripts\/run-playwright\.mjs$)|api\/test\/)|tests\/smoke\/|scripts\/(?:ci\/(?:run-smoke-sanity|e2e-policy)|agents\/e2e-completion)\.mjs$|tests\/ci\/e2e-policy\.test\.mjs$|\.github\/workflows\/end-to-end\.yml$)/i;
 const enforcement = new Set([
+  'scripts/ci/run-fulfillment-acceptance.mjs',
+  'scripts/ci/fulfillment-evidence.mjs',
+  'scripts/ci/fulfillment-reporter.cjs',
+  'scripts/ci/playwright.fulfillment-acceptance.config.cjs',
+  'tests/ci/e2e-financial-evidence.test.mjs',
+  'tests/ci/fulfillment-acceptance.contract.test.mjs',
+  'apps/web/scripts/run-node-tests.mjs',
+  'scripts/ci/e2e-journeys.json',
+  'scripts/ci/e2e-journeys.mjs',
+  'scripts/ci/journey-reporter.cjs',
+  'scripts/ci/quality-storage.mjs',
+  'scripts/ci/run-quality.mjs',
+  'tests/ci/e2e-journeys.test.mjs',
   '.githooks/pre-commit',
   'scripts/agents/verification-receipt.mjs',
   'scripts/agents/pr-workflow-status.mjs',

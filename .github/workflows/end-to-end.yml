@@ -89,6 +89,16 @@ jobs:
       - name: Check checkout handoff compatibility
         if: ${{ !cancelled() && steps.prisma.outcome == 'success' }}
         run: pnpm --filter @web/frontend test:compatibility
+      - name: Check browser checkout through NextAuth and Nest
+        if: ${{ !cancelled() && steps.prisma.outcome == 'success' }}
+        env:
+          PW_TEST_REPORTER: ${{ github.workspace }}/scripts/ci/journey-reporter.cjs
+          JOURNEY_EVIDENCE: ${{ runner.temp }}/checkout.json
+        run: |
+          pnpm --filter @web/frontend test:checkout --retries=0
+          node scripts/ci/e2e-journeys.mjs checkout
+      - name: Check web route contracts separately from browser evidence
+        run: pnpm --filter @web/frontend test:route-contracts
 
   e2e-integration:
     needs: e2e-policy
@@ -202,28 +212,8 @@ jobs:
     needs: e2e-policy
     if: needs.e2e-policy.outputs.relevant == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: test_db
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d test_db"
-          --health-interval 10s --health-timeout 5s --health-retries 5
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s --health-timeout 5s --health-retries 5
+    timeout-minutes: 60
     env:
-      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/test_db?schema=public
       TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.tiktoken_cache
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
@@ -257,19 +247,55 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install Agent dependencies from root lock
         run: uv sync --locked --package agent
-      - name: Prepare T093 database and shared contracts
+      - name: Prepare shared contracts and offline agent cache
         run: |
           pnpm build:shared
           pnpm --filter @api/backend exec prisma generate
-          pnpm --filter @api/backend exec prisma migrate deploy
-          pnpm --filter @api/backend exec tsx prisma/seed/airports.ts
           uv run --package agent python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
       - name: Ensure Playwright can use the configured Chrome channel
         run: google-chrome --version || pnpm --filter @web/frontend exec playwright install --with-deps chrome
       - name: Verify persisted chat and exactly one consumed intent with local providers
-        env:
-          NODE_OPTIONS: --require=${{ github.workspace }}/tests/ci/node-network-guard.cjs
-          PYTHONPATH: ${{ github.workspace }}/tests/ci/python
-          T093_REAL_FLOW: 'true'
-          UV_OFFLINE: '1'
-        run: pnpm --filter @web/frontend exec playwright test tests/chat-t093-real-flow.spec.ts --config=tests/playwright.config.ts
+        run: node scripts/ci/e2e-journeys.mjs chat
+      - name: Check journey evidence and storage contracts
+        run: node --test tests/ci/e2e-journeys.test.mjs tests/ci/quality-stack.test.mjs
+      - name: Verify controlled chat UI cases
+        run: node scripts/ci/e2e-journeys.mjs intake
+      - name: Verify persisted profiles, fares and refunds
+        run: node scripts/ci/e2e-journeys.mjs booking
+      - name: Verify competing handoffs with fresh service state
+        run: node scripts/ci/e2e-journeys.mjs replay
+
+  e2e-fulfillment:
+    needs: e2e-policy
+    if: needs.e2e-policy.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Prepare controlled fulfillment checks
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:shared
+          pnpm --filter @api/backend exec prisma generate
+          google-chrome --version || pnpm --filter @web/frontend exec playwright install --with-deps chrome
+      - name: Check evidence rejection and production build isolation
+        run: |
+          node --test tests/ci/e2e-financial-evidence.test.mjs tests/ci/fulfillment-acceptance.contract.test.mjs
+          node --test tests/ci/fulfillment-discovery.test.mjs tests/ci/fulfillment-clock.test.mjs
+          pnpm --filter @api/backend build
+          pnpm --filter @web/frontend build
+      - name: Require complete payment and recovery evidence
+        run: node scripts/ci/run-fulfillment-acceptance.mjs

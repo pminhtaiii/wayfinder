@@ -1,6 +1,7 @@
 import { protectCheckoutRoute, fetchAncillaryCatalog, fetchBookingIntent } from '@/lib/checkout';
 import { Header } from '@/components/layout/Header';
 import { AncillarySelectionClient } from '@/components/checkout/AncillarySelectionClient';
+import { checkoutApiOrigin } from '@/lib/server/checkout-public-config';
 import Link from 'next/link';
 import styles from './ancillaries.module.css';
 
@@ -112,6 +113,7 @@ export default async function AncillariesPage({ params }: Props) {
       <Header />
       <main className="mx-auto w-full max-w-7xl py-12 px-4">
         <AncillarySelectionClient
+          apiUrl={checkoutApiOrigin()}
           data={ancillaryCatalog}
           intentId={intentId}
           accessToken={accessToken}

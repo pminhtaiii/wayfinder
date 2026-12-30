@@ -281,7 +281,7 @@ export async function fetchAncillaryCatalog(
   data: AncillaryCatalogPayload | null;
   errorStatus: number | null;
 }> {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+  const apiUrl = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL;
   if (!apiUrl) {
     throw new Error('NEXT_PUBLIC_API_URL is required but not configured.');
   }

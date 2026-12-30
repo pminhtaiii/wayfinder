@@ -77,7 +77,11 @@ export const authOptions: NextAuthOptions = {
           return null;
         }
 
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+        const apiUrl =
+          process.env.AUTH_API_URL ||
+          process.env.API_URL ||
+          process.env.NEXT_PUBLIC_API_URL ||
+          'http://localhost:3001';
         try {
           const res = await fetch(`${apiUrl}/api/auth/login`, {
             method: 'POST',
