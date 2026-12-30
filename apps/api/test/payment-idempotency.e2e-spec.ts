@@ -1,3 +1,4 @@
+import { freshOffer, paidOrder } from './supplier-offer.fixture';
 process.env.ENCRYPTION_KEY = 'a'.repeat(64);
 process.env.STRIPE_SECRET_KEY = 'sk_test_fake';
 process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_fake';
@@ -57,9 +58,7 @@ describe('Payment Idempotency (E2E)', () => {
 
   beforeEach(async () => {
     // Human approval 2026-10-02: supply the existing adult fixture at the new offer boundary.
-    jest.spyOn(duffelOrderAdapter, 'getOfferById').mockResolvedValue({
-      passengers: [{ id: 'pas_1', type: 'adult' }],
-    });
+    jest.spyOn(duffelOrderAdapter, 'getOfferById').mockImplementation(async (id) => freshOffer(id));
 
     await prisma.chatHandoff.deleteMany({});
     await prisma.chatSession.deleteMany({});
@@ -353,6 +352,10 @@ describe('Payment Idempotency (E2E)', () => {
 
       jest.spyOn(duffelOrderAdapter, 'createOrder').mockResolvedValue({
         id: `order_${Date.now()}`,
+        ...paidOrder,
+        passengers: [
+          { id: 'pas_1', type: 'adult', given_name: 'John', family_name: 'Doe', born_on: '1990-01-01' },
+        ],
         booking_reference: 'ABC123',
         slices: [
           {

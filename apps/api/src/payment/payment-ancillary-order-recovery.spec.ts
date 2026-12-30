@@ -555,7 +555,7 @@ describe('PaymentService ancillary order recovery', () => {
     );
 
     expect(harness.prisma.payment.findUnique).toHaveBeenCalledWith({
-      where: { id: 'payment-1' },
+      where: { id: 'payment-1', bookingIntent: { userId: 'user-1' } },
       include: {
         ancillarySelection: {
           include: {
