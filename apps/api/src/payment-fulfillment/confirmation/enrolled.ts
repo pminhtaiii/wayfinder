@@ -11,6 +11,7 @@ import type { BookingConfirmation, ConfirmationServices } from './types';
 import type { CreateOrderInput, PortInvocationControl } from '../ports';
 import {
   linkedExpiry,
+  mayCapture,
   mayOrder,
   nextCheck,
   paidInFull,
@@ -92,7 +93,11 @@ export class EnrolledConfirmation {
       })
       .catch(() => null);
     const margin = recoveryMarginMs() ?? 0;
-    const allowed = hold?.outcome === 'CONFIRMED' && mayOrder(payment, hold, Date.now(), margin);
+    const allowed =
+      hold?.outcome === 'CONFIRMED' &&
+      (hasVerifiedOrder
+        ? mayCapture(payment, hold, Date.now())
+        : mayOrder(payment, hold, Date.now(), margin));
     if (attempt) {
       const outcome = await this.journal.recordOutcome(this.claim, {
         attemptId: attempt.id,

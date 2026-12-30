@@ -586,10 +586,13 @@ describe('finite provider fault transport behavior', () => {
     });
     expect(candidates.data).toHaveLength(0);
     await expect(currentDuffelClient().orders.get(order.orderId)).resolves.toMatchObject({
-      data: { id: order.orderId },
+      data: { id: order.orderId, payment_status: { awaiting_payment: true } },
     });
     await expect(currentDuffelClient().orders.get(order.orderId)).rejects.toMatchObject({
       errors: [expect.objectContaining({ code: 'provider_unavailable' })],
+    });
+    await expect(currentDuffelClient().orders.get(order.orderId)).resolves.toMatchObject({
+      data: { id: order.orderId, payment_status: { awaiting_payment: false } },
     });
   });
 

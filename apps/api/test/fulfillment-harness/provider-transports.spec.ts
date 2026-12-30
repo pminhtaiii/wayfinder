@@ -555,6 +555,25 @@ describe('real provider transport contracts', () => {
     expect(testHarness.supplier.origin).toMatch(/^http:\/\/127\.0\.0\.1:/);
   });
 
+  it('reports one pending Duffel read before observing the confirmed order again', async () => {
+    const harness = currentHarness();
+    const bookingIntentId = 'supplier-processing-read';
+    const { orderId } = await createSupplierOrder(harness, await supplierOfferId(harness), bookingIntentId);
+    const before = await harness.supplier.inspect(runId);
+    await harness.supplier.selectFault(runId, {
+      provider: 'DUFFEL',
+      purpose: 'RECONCILE',
+      bookingIntentId,
+      outcome: 'PROCESSING',
+    });
+    const read = harness.fulfillmentGateway.observeOrder?.bind(harness.fulfillmentGateway);
+    if (!read) throw new Error('The Duffel adapter must support order observation');
+    const observe = () => read(orderId, invocationControl);
+    await expect(observe()).resolves.toMatchObject({ outcome: 'NONFINAL', confirmed: false, orderId });
+    await expect(observe()).resolves.toMatchObject({ outcome: 'CONFIRMED', confirmed: true, orderId });
+    expect((await harness.supplier.inspect(runId)).sideEffectCount).toBe(before.sideEffectCount);
+  });
+
   it('rejects cross-run inspection and invalid application credentials', async () => {
     const testHarness = currentHarness();
     await expect(testHarness.stripe.inspect('another-run')).rejects.toThrow();

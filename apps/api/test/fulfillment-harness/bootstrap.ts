@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import Redis from 'ioredis';
-import { VirtualFulfillmentRecoveryScheduler } from './scheduler';
+import { drainRecovery } from './drain-recovery';
 import { assertSupportedFaultSelection, FULFILLMENT_SCENARIO_MANIFEST } from './scenarios';
 import { startStripeServer } from './stripe-server';
 import { startSupplierServer } from './supplier-server';
@@ -87,7 +87,6 @@ type OwnedRun = {
   environmentSecrets: string[];
   stripe: StripeSimulator;
   supplier: SupplierSimulator;
-  scheduler: VirtualFulfillmentRecoveryScheduler;
   databaseUrl: string;
   schemaName: string;
   redisContainerId: string;
@@ -1012,7 +1011,6 @@ async function teardownOwnedRun(owned: OwnedRun): Promise<CleanupReport> {
       leakedResourceCount += 1;
     }
   }
-  // The run-local virtual scheduler has no timers; deleting this record discards undrained callbacks.
   if (leakedResourceCount === 0) ownedRuns.delete(runId);
   return {
     runId,
@@ -1128,7 +1126,6 @@ async function allocateOwnedRun(
       environmentSecrets: [...environments.secrets, customer.password],
       stripe,
       supplier,
-      scheduler: new VirtualFulfillmentRecoveryScheduler(startTime),
       databaseUrl,
       schemaName,
       redisContainerId: container.id,
@@ -1275,12 +1272,11 @@ function makeDriver(
     },
     async advanceClock(runId, milliseconds, maxJobs) {
       const owned = runFor(runId);
-      const result = await owned.scheduler.advance(milliseconds, maxJobs);
-      await owned.stripe.advanceClock?.(runId, milliseconds);
-      return result;
+      return drainRecovery(runId, owned.children.values(), owned.stripe, milliseconds, maxJobs);
     },
     async drainScheduler(runId, maxJobs) {
-      return runFor(runId).scheduler.advance(0, maxJobs);
+      const owned = runFor(runId);
+      return drainRecovery(runId, owned.children.values(), owned.stripe, 0, maxJobs);
     },
     async teardown(runId): Promise<CleanupReport> {
       const owned = runFor(runId);

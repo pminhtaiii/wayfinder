@@ -27,6 +27,7 @@ import { hasStripePaymentIntentId } from '@/payment-fulfillment/stripe-payment-i
 const STALE_THRESHOLD_MS = 15 * 60 * 1000;
 
 const BOOKING_RECOVERY_INCLUDE = {
+  fulfillmentWorkflow: { select: { id: true } },
   payment: {
     include: {
       ancillarySelection: {
@@ -39,6 +40,7 @@ const BOOKING_RECOVERY_INCLUDE = {
   },
   bookingIntent: {
     include: {
+      fulfillmentWorkflow: { select: { id: true } },
       passengers: true,
     },
   },
@@ -137,6 +139,9 @@ export class BookingRecoveryService {
           return;
         }
 
+        // The legacy cache lock cannot fence a fulfillment workflow claim.
+        if (booking.fulfillmentWorkflow || booking.bookingIntent?.fulfillmentWorkflow) return;
+
         const staleThreshold = new Date(Date.now() - STALE_THRESHOLD_MS);
         if (booking.status !== BookingStatus.PROCESSING || booking.createdAt > staleThreshold) {
           this.logger.log(
@@ -215,7 +220,9 @@ export class BookingRecoveryService {
     booking: BookingWithRelations,
     lockContext?: { lockKey: string; token: string },
   ): Promise<BookingWithRelations> {
-    if (booking.status !== BookingStatus.PROCESSING) return booking;
+    if (booking.status !== BookingStatus.PROCESSING || booking.payment?.fulfillmentWorkflowId) {
+      return booking;
+    }
 
     const staleThreshold = new Date(Date.now() - STALE_THRESHOLD_MS);
     if (booking.createdAt > staleThreshold) {

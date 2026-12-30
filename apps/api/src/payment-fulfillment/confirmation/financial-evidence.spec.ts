@@ -1,4 +1,4 @@
-import { mayOrder, paidInFull, nextCheck } from './financial-evidence';
+import { mayCapture, mayOrder, paidInFull, nextCheck } from './financial-evidence';
 
 const payment = {
   id: 'pay',
@@ -34,6 +34,13 @@ it('requires linked manual authorization with enough time to place the order', (
     { rawStatus: 'processing' },
   ])
     expect(mayOrder(payment, { ...hold, ...change }, 1000, 180000)).toBe(false);
+});
+
+it('allows capture inside the pre-order margin only for a live linked hold', () => {
+  expect(mayOrder(payment, hold, 299999, 180000)).toBe(false);
+  expect(mayCapture(payment, hold, 299999)).toBe(true);
+  expect(mayCapture(payment, hold, 300000)).toBe(false);
+  expect(mayCapture(payment, { ...hold, intentId: 'other' }, 299999)).toBe(false);
 });
 
 it('requires the trusted amount and currency on the very same intent', () => {

@@ -1,6 +1,9 @@
 import { NestFactory } from '@nestjs/core';
+import type { EventEmitter } from 'node:events';
+import { SchedulerRegistry } from '@nestjs/schedule';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
+import { FulfillmentReconciliationService } from './payment-fulfillment/fulfillment-reconciliation.service';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
 async function bootstrap() {
@@ -63,6 +66,10 @@ async function bootstrap() {
 
     const port = process.env.PORT || 3001;
     if (testHarnessStartup) {
+      if (process.listenerCount('fulfillment:ready')) {
+        const worker = app.get(FulfillmentReconciliationService);
+        (process as EventEmitter).emit('fulfillment:ready', worker, app.get(SchedulerRegistry));
+      }
       await app.listen(port, '127.0.0.1');
       const address: unknown = app.getHttpServer().address();
       if (
