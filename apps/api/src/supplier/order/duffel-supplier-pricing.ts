@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
+import { flightTime, sameFlightTime } from './duffel-flight-time';
 import { CreateOrderInput, CreateOrderOutcome } from '@/payment-fulfillment/ports';
 import { asRecord, readString, UnknownRecord } from './duffel-supplier-values';
 import { redactDuffelOrder } from './duffel-supplier-evidence';
@@ -405,9 +406,7 @@ export function verifyOrder(
           HttpStatus.BAD_GATEWAY,
         );
       }
-      const expDate = new Date(expectedDeparting).toISOString();
-      const actDate = new Date(actualDeparting).toISOString();
-      if (expDate !== actDate) {
+      if (!sameFlightTime(expectedDeparting, actualDeparting)) {
         throw new HttpException(
           {
             code: 'UPSTREAM_UNAVAILABLE',
@@ -437,8 +436,7 @@ export function verifyOrder(
           HttpStatus.BAD_GATEWAY,
         );
       }
-      const actArrTime = new Date(actualArriving).getTime();
-      if (Number.isNaN(actArrTime)) {
+      if (!flightTime(actualArriving)) {
         throw new HttpException(
           {
             code: 'UPSTREAM_UNAVAILABLE',
@@ -447,9 +445,7 @@ export function verifyOrder(
           HttpStatus.BAD_GATEWAY,
         );
       }
-      const expArrDate = new Date(expectedArriving).toISOString();
-      const actArrDate = new Date(actualArriving).toISOString();
-      if (expArrDate !== actArrDate) {
+      if (!sameFlightTime(expectedArriving, actualArriving)) {
         throw new HttpException(
           {
             code: 'UPSTREAM_UNAVAILABLE',

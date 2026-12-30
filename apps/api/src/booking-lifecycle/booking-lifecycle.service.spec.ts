@@ -974,6 +974,38 @@ describe('BookingLifecycleService', () => {
   });
 
   describe('checkAndCompleteBooking & completeBooking', () => {
+    it('rechecks airport-local departure inside the transaction before completing', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-07-10T15:00:00Z'));
+      try {
+        const booking = {
+          id: 'b-1',
+          status: BookingStatus.CONFIRMED,
+          departureAt: new Date('2026-07-10T12:00:00Z'),
+          currentFinalArrivalAt: null,
+        };
+        mockPrisma.airport = {
+          findMany: jest.fn().mockResolvedValue([{ iataCode: 'SFO', timezone: 'America/Los_Angeles' }]),
+        };
+        mockPrisma.booking.findUnique.mockResolvedValueOnce(booking).mockResolvedValueOnce({
+          ...booking,
+          flightSnapshot: {
+            segments: [{
+              departureAirport: { iataCode: 'SFO' },
+              departureAt: '2026-07-10T12:00:00',
+            }],
+          },
+        });
+
+        const result = await service.checkAndCompleteBooking('b-1');
+        expect(mockPrisma.airport.findMany).toHaveBeenCalledTimes(1);
+        expect(result.status).toBe(BookingStatus.CONFIRMED);
+        expect(mockPrisma.booking.updateMany).not.toHaveBeenCalled();
+        expect(mockPublisher.publish).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('fetches booking with relations when given a string bookingId, completes it with version increment and BookingCompletedEvent standalone', async () => {
       const pastDeparture = new Date(Date.now() - 3600 * 1000);
       const bookingData: any = {

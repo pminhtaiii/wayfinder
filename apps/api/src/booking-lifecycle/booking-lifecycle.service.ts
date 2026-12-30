@@ -1,3 +1,4 @@
+import { completionTime } from '@/booking-management/airport-time';
 import {
   BadRequestException,
   ConflictException,
@@ -569,8 +570,9 @@ export class BookingLifecycleService {
     }
 
     const now = new Date();
-    const targetTime = booking.currentFinalArrivalAt || booking.departureAt;
-    if (booking.status === BookingStatus.CONFIRMED && targetTime && targetTime <= now) {
+    if (booking.status !== BookingStatus.CONFIRMED) return booking;
+    const targetTime = await completionTime(context?.tx ?? this.prisma, booking);
+    if (targetTime && targetTime <= now) {
       try {
         const localEvents: PublishableEvent[] = [];
         const eventSink: PublishableEvent[] = context ? context.events : localEvents;
@@ -585,6 +587,7 @@ export class BookingLifecycleService {
               activeDisruptionRevisionId: true,
               currentFinalArrivalAt: true,
               departureAt: true,
+              flightSnapshot: true,
               version: true,
             },
           });
@@ -593,7 +596,7 @@ export class BookingLifecycleService {
             return false;
           }
 
-          const dbTargetTime = dbBooking.currentFinalArrivalAt || dbBooking.departureAt;
+          const dbTargetTime = await completionTime(tx, dbBooking);
           if (!dbTargetTime || dbTargetTime > now) {
             return false;
           }
