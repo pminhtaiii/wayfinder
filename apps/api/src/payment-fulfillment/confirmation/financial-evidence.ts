@@ -36,6 +36,11 @@ export function mayOrder(payment: Expected, hold: Hold, now: number, margin: num
   );
 }
 
+export function mayCapture(payment: Expected, hold: Hold, now: number): boolean {
+  const expiry = linkedExpiry(payment, hold);
+  return expiry !== null && expiry.getTime() > now;
+}
+
 export function paidInFull(
   payment: Expected,
   capture: Pick<StripeCaptureObservation, 'intentId' | 'capturedAmount' | 'currency' | 'succeeded'>,

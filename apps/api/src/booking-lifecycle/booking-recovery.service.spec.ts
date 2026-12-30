@@ -134,6 +134,29 @@ describe('BookingRecoveryService', () => {
     const staleDate = new Date(Date.now() - 20 * 60 * 1000);
     const recentDate = new Date(Date.now() - 5 * 60 * 1000);
 
+    it.each([
+      { fulfillmentWorkflow: { id: 'wf-1' } },
+      { bookingIntent: { fulfillmentWorkflow: { id: 'wf-1' } } },
+      { payment: { fulfillmentWorkflowId: 'wf-1', stripePaymentIntentId: 'pi-1' } },
+    ])('skips workflow-owned stale bookings even under the legacy lock (%j)', async (owner) => {
+      mockPrisma.booking.findUnique.mockResolvedValue({
+        id: 'b-1',
+        status: BookingStatus.PROCESSING,
+        createdAt: staleDate,
+        payment: { stripePaymentIntentId: 'pi-1' },
+        ...owner,
+      });
+      mockStripeService.retrievePaymentIntent.mockResolvedValue({ status: 'requires_capture' });
+
+      await service.handleReconciliationRequested({ bookingId: 'b-1' });
+
+      expect(mockCacheService.releaseLock).toHaveBeenCalled();
+      expect(mockStripeService.retrievePaymentIntent).not.toHaveBeenCalled();
+      expect(mockStripeService.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(mockDuffelService.cancellation.cancelOrder).not.toHaveBeenCalled();
+      expect(mockBookingLifecycleService.failBooking).not.toHaveBeenCalled();
+    });
+
     it('returns booking untouched if status is not PROCESSING', async () => {
       const booking = {
         id: 'b-1',

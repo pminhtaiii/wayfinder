@@ -77,6 +77,8 @@ export class PaymentCronService {
       const payments = await this.prisma.payment.findMany({
         where: {
           status: PaymentStatus.AUTHORIZED,
+          fulfillmentWorkflowId: null,
+          bookingIntent: { fulfillmentWorkflow: null },
           updatedAt: { lt: cutoff },
         },
         include: { bookingIntent: true },
@@ -84,7 +86,7 @@ export class PaymentCronService {
 
       for (const payment of payments) {
         try {
-          if (!hasStripePaymentIntentId(payment)) {
+          if (payment.fulfillmentWorkflowId || !hasStripePaymentIntentId(payment)) {
             continue;
           }
 

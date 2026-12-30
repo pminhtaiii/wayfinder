@@ -18,6 +18,7 @@ import {
   type FulfillmentGatewayPort,
 } from './ports';
 import { readLinkedOrder } from './supplier-reconciliation';
+import { recoverAuthorization } from './authorization-recovery';
 import { PaymentFulfillmentSaga } from './payment-fulfillment.saga';
 
 const active: Prisma.FulfillmentWorkflowWhereInput = {
@@ -220,10 +221,34 @@ export class FulfillmentReconciliationService {
       }
       const confirmed =
         operation?.purpose === 'CAPTURE' && (await this.checkCapture(claim, payment, operation.id));
-      const order =
+      const observedOrder =
         operation?.purpose === 'ORDER_CREATE'
           ? await this.checkSupplier(claim, payment, operation.id)
           : null;
+      const legs =
+        payment.status === 'AUTHORIZED' || payment.status === 'CREATED'
+          ? await this.prisma.providerOperation.findMany({
+              where: {
+                workflowId: id,
+                paymentId: payment.id,
+                purpose: { in: ['ORDER_CREATE', 'CAPTURE'] },
+              },
+              select: { id: true, purpose: true, providerObjectId: true, status: true },
+            })
+          : [];
+      const capture = legs.find((leg) => leg.purpose === 'CAPTURE');
+      const supplier = legs.find((leg) => leg.purpose === 'ORDER_CREATE');
+      // A terminal journal entry may have committed immediately before a crash.
+      // Recover the checkpoint without repeating the financial operation.
+      const rejected =
+        (supplier?.status === 'DEFINITIVE_FAILURE' && !capture) ||
+        (capture?.status === 'DEFINITIVE_FAILURE' && supplier?.status === 'CONFIRMED');
+      const compensating = rejected || row.state === 'COMPENSATING';
+      const order =
+        observedOrder ??
+        (!compensating && supplier?.status === 'CONFIRMED' && supplier.providerObjectId
+          ? await this.recoverOrderEvidence(claim, payment, supplier.id, supplier.providerObjectId)
+          : null);
       const outcome = confirmed ? 'capture-verified' : order ? 'order-verified' : 'pending';
       const now = this.now();
       const elapsed = now.getTime() - first.getTime();
@@ -263,7 +288,8 @@ export class FulfillmentReconciliationService {
             nextReconcileAt: schedule.nextReconcileAt,
             escalatedAt: row.escalatedAt ?? schedule.escalatedAt,
             ...(confirmed ? { currentCheckpoint: 'captured' } : {}),
-            ...(order
+            ...(rejected ? { state: 'COMPENSATING' as const } : {}),
+            ...(order && !compensating && !capture
               ? { currentCheckpoint: 'duffel_order_created', state: 'SUPPLIER_CONFIRMED' as const }
               : {}),
           },
@@ -278,18 +304,33 @@ export class FulfillmentReconciliationService {
       });
       if (write.kind !== 'APPLIED') return { outcome: 'ownership-lost' };
       // The saga rechecks the operation records and authorization under its own claim.
-      if (row.bookingId && payment.status === 'AUTHORIZED') {
-        const legs = await this.prisma.providerOperation.findMany({
-          where: {
-            workflowId: id,
-            paymentId: payment.id,
-            purpose: { in: ['ORDER_CREATE', 'CAPTURE'] },
-          },
-          select: { purpose: true, providerObjectId: true, status: true },
+      if (
+        row.state === 'AUTHORIZING' &&
+        !legs.length &&
+        (payment.status === 'CREATED' || payment.status === 'AUTHORIZED')
+      ) {
+        const resume = await recoverAuthorization({
+          payment,
+          claim,
+          now,
+          bookingId: row.bookingId,
+          prisma: this.prisma,
+          workflows: this.workflows,
+          operations: this.operations,
+          gateway: this.gateway,
         });
-        const capture = legs.find((leg) => leg.purpose === 'CAPTURE');
-        const supplier = legs.find((leg) => leg.purpose === 'ORDER_CREATE');
-        if (row.state === 'COMPENSATING') {
+        if (!resume) return { outcome: 'pending' };
+        released = await this.workflows.releaseClaim(claim);
+        if (!released) return { outcome: 'ownership-lost' };
+        await this.saga.confirmPayment(
+          { bookingId: resume.bookingId, paymentId: payment.id },
+          'resume:' + id + ':' + payment.id,
+          resume.userId,
+        );
+        return { outcome: 'authorization-verified' };
+      }
+      if (row.bookingId && payment.status === 'AUTHORIZED') {
+        if (compensating) {
           const resolved = await this.saga.reconcileRejection(
             claim,
             payment,
@@ -301,7 +342,7 @@ export class FulfillmentReconciliationService {
         if (
           supplier?.status === 'CONFIRMED' &&
           supplier.providerObjectId &&
-          ((!capture && row.state === 'SUPPLIER_CONFIRMED') ||
+          ((!capture && (order || row.state === 'SUPPLIER_CONFIRMED')) ||
             (capture?.status === 'CONFIRMED' &&
               capture.providerObjectId &&
               capture.providerObjectId === payment.stripePaymentIntentId))
@@ -323,6 +364,40 @@ export class FulfillmentReconciliationService {
     } finally {
       if (!released) await this.workflows.releaseClaim(claim);
     }
+  }
+
+  private async recoverOrderEvidence(
+    claim: WorkflowClaim,
+    payment: Payment,
+    operationId: string,
+    orderId: string,
+  ) {
+    const event = await this.prisma.paymentEvent.findFirst({
+      where: { paymentId: payment.id, eventType: 'duffel_order_created' },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (event) {
+      const data = event.metadata;
+      if (!data || typeof data !== 'object' || Array.isArray(data) || data.id !== orderId)
+        throw new ConflictException('Conflicting supplier order evidence');
+      return { id: orderId, bookingReference: null, booking_reference: null };
+    }
+    const attempt = await this.prisma.providerAttempt.findFirst({
+      where: { operationId, normalizedOutcome: 'CONFIRMED', providerObjectId: orderId },
+      select: { id: true },
+    });
+    if (!attempt) throw new ConflictException('Missing confirmed order attempt');
+    const order = await readLinkedOrder(this.supplier, this.prisma, payment, {
+      operationId,
+      attemptId: attempt.id,
+      claimFence: claim.fence,
+      beforeInvoke: async () => {
+        const check = await this.workflows.runFencedTransaction(claim, async () => true);
+        if (check.kind !== 'APPLIED') throw new ConflictException('Workflow ownership lost');
+      },
+    });
+    if (order?.id !== orderId) throw new ConflictException('Missing linked order evidence');
+    return order;
   }
 
   private async checkSupplier(claim: WorkflowClaim, payment: Payment, operationId: string) {
