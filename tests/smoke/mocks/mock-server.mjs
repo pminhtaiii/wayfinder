@@ -419,10 +419,24 @@ export function createMockServer() {
         sendJson(response, 422, { error: 'Invalid request' });
         return;
       }
+      const order = parsed.value.data;
+      const offer = buildOfferDetail(order.selected_offers[0], lastCreatedOffer);
       record(request.method, pathname, 201);
       sendJson(response, 201, {
         data: {
           id: 'ord_mock_123',
+          payment_status: { awaiting_payment: false },
+          total_amount: offer.total_amount,
+          total_currency: offer.total_currency,
+          slices: offer.slices,
+          metadata: order.metadata,
+          passengers: order.passengers.map(({ id, given_name, family_name, born_on }) => ({
+            id,
+            type: offer.passengers.find((passenger) => passenger.id === id)?.type,
+            given_name,
+            family_name,
+            born_on,
+          })),
           booking_reference: 'MOCK123',
           status: 'confirmed',
         },
@@ -456,7 +470,12 @@ export function createMockServer() {
         return;
       }
       record(request.method, pathname, 200);
-      sendJson(response, 200, { data: buildOfferDetail(offerId, lastCreatedOffer) });
+      sendJson(response, 200, {
+        data: {
+          ...buildOfferDetail(offerId, lastCreatedOffer),
+          expires_at: new Date(Date.now() + 900_000).toISOString(),
+        },
+      });
       return;
     }
 
