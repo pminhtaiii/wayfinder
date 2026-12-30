@@ -228,8 +228,11 @@ export class FulfillmentReconciliationService {
               select: { id: true, purpose: true, providerObjectId: true, status: true },
             })
           : [];
-      const capture = legs.find((leg) => leg.purpose === 'CAPTURE');
-      const supplier = legs.find((leg) => leg.purpose === 'ORDER_CREATE');
+      // A crash after allocating an operation but before preparing the dispatch
+      // leaves no provider side effect. The saga can reuse that operation.
+      const dispatched = legs.filter((leg) => leg.status !== 'NOT_STARTED');
+      const capture = dispatched.find((leg) => leg.purpose === 'CAPTURE');
+      const supplier = dispatched.find((leg) => leg.purpose === 'ORDER_CREATE');
       // A terminal journal entry may have committed immediately before a crash.
       // Recover the checkpoint without repeating the financial operation.
       const rejected =
@@ -238,7 +241,11 @@ export class FulfillmentReconciliationService {
       const compensating = rejected || row.state === 'COMPENSATING';
       const order =
         observedOrder ??
-        (!compensating && supplier?.status === 'CONFIRMED' && supplier.providerObjectId
+        (row.bookingId &&
+        !compensating &&
+        (!capture || capture.status === 'CONFIRMED') &&
+        supplier?.status === 'CONFIRMED' &&
+        supplier.providerObjectId
           ? await this.recoverOrderEvidence(claim, payment, supplier.id, supplier.providerObjectId)
           : null);
       const outcome = confirmed ? 'capture-verified' : order ? 'order-verified' : 'pending';
@@ -277,7 +284,7 @@ export class FulfillmentReconciliationService {
           where: { id },
           data: {
             lastReconciledAt: now,
-            nextReconcileAt: schedule.nextReconcileAt,
+            nextReconcileAt: observedOrder ? now : schedule.nextReconcileAt,
             escalatedAt: row.escalatedAt ?? schedule.escalatedAt,
             ...(confirmed ? { currentCheckpoint: 'captured' } : {}),
             ...(rejected ? { state: 'COMPENSATING' as const } : {}),
@@ -298,7 +305,7 @@ export class FulfillmentReconciliationService {
       // The saga rechecks the operation records and authorization under its own claim.
       if (
         row.state === 'AUTHORIZING' &&
-        !legs.length &&
+        !dispatched.length &&
         (payment.status === 'CREATED' || payment.status === 'AUTHORIZED')
       ) {
         const resume = await recoverAuthorization({
@@ -332,6 +339,7 @@ export class FulfillmentReconciliationService {
           return { outcome: resolved ? 'resolved' : 'pending' };
         }
         if (
+          !observedOrder &&
           supplier?.status === 'CONFIRMED' &&
           supplier.providerObjectId &&
           ((!capture && (order || row.state === 'SUPPLIER_CONFIRMED')) ||
@@ -345,11 +353,32 @@ export class FulfillmentReconciliationService {
           });
           released = await this.workflows.releaseClaim(claim);
           if (!released) return { outcome: 'ownership-lost' };
-          await this.saga.confirmPayment(
-            { bookingId: row.bookingId, paymentId: payment.id },
-            'resume:' + id + ':' + payment.id,
-            intent.userId,
-          );
+          try {
+            await this.saga.confirmPayment(
+              { bookingId: row.bookingId, paymentId: payment.id },
+              'resume:' + id + ':' + payment.id,
+              intent.userId,
+            );
+          } catch (error) {
+            // A late order with a cancelled hold deliberately stops capture.
+            // Only acknowledge the handoff after verifying the committed state.
+            if (
+              !(error instanceof ConflictException) ||
+              error.message !== 'Authorization requires review'
+            )
+              throw error;
+            const handedOff = await this.prisma.fulfillmentWorkflow.findFirst({
+              where: {
+                id,
+                currentPaymentId: payment.id,
+                bookingId: row.bookingId,
+                state: 'COMPENSATING',
+              },
+              select: { id: true },
+            });
+            if (!handedOff) throw error;
+            return { outcome: 'pending' };
+          }
         }
       }
       return { outcome };

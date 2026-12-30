@@ -407,6 +407,7 @@ describe('PaymentService - Final Fixes Spec', () => {
         }),
         expect.any(Object),
         expect.objectContaining({ events: expect.any(Array), tx: expect.any(Object) }),
+        { paymentId: 'pay-1', bookingIntentId: 'intent-1', userId: 'user-1' },
       );
     });
   });

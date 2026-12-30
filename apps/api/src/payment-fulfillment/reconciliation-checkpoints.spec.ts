@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { FulfillmentReconciliationService } from './fulfillment-reconciliation.service';
 import { readLinkedOrder } from './supplier-reconciliation';
 import { recoverAuthorization } from './authorization-recovery';
@@ -100,16 +101,40 @@ it.each(['ORDER_CREATE', 'CAPTURE'])(
   },
 );
 
-it('hands a verified browser authorization to the saga only after releasing the claim', async () => {
-  const { service, workflows, saga } = interrupted('AUTHORIZING', []);
-  jest.mocked(recoverAuthorization).mockResolvedValueOnce({ bookingId: 'booking', userId: 'user' });
-  await service.inspect('case');
-  expect(saga.confirmPayment).toHaveBeenCalledWith(
-    { bookingId: 'booking', paymentId: 'payment' },
-    'resume:case:payment',
-    'user',
-  );
-  expect(workflows.releaseClaim.mock.invocationCallOrder[0]).toBeLessThan(
-    saga.confirmPayment.mock.invocationCallOrder[0],
-  );
-});
+it.each([false, true])(
+  'resumes verified authorization after claim release (unsent order: %s)',
+  async (allocated) => {
+    const { service, workflows, saga } = interrupted(
+      'AUTHORIZING',
+      allocated ? [{ purpose: 'ORDER_CREATE', status: 'NOT_STARTED' }] : [],
+    );
+    jest
+      .mocked(recoverAuthorization)
+      .mockResolvedValueOnce({ bookingId: 'booking', userId: 'user' });
+    await service.inspect('case');
+    expect(saga.confirmPayment).toHaveBeenCalledWith(
+      { bookingId: 'booking', paymentId: 'payment' },
+      'resume:case:payment',
+      'user',
+    );
+    expect(workflows.releaseClaim.mock.invocationCallOrder[0]).toBeLessThan(
+      saga.confirmPayment.mock.invocationCallOrder[0],
+    );
+  },
+);
+
+it.each([false, true])(
+  'only accepts a cancelled hold handoff if committed: %s',
+  async (committed) => {
+    const { db, service, saga } = interrupted('SUPPLIER_CONFIRMED', [order]);
+    db.paymentEvent.findFirst.mockResolvedValue({ metadata: { id: 'ord' } });
+    const original = db.fulfillmentWorkflow.findFirst.getMockImplementation()!;
+    db.fulfillmentWorkflow.findFirst
+      .mockImplementationOnce(original)
+      .mockResolvedValueOnce(committed ? { id: 'case' } : null);
+    saga.confirmPayment.mockRejectedValue(new ConflictException('Authorization requires review'));
+    const result = service.inspect('case');
+    if (committed) await expect(result).resolves.toEqual({ outcome: 'pending' });
+    else await expect(result).rejects.toThrow('Authorization requires review');
+  },
+);

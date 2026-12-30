@@ -33,6 +33,8 @@ import {
 } from '@/domain-events';
 import { BookingPipelineOutcome, BookingWithRelations } from './booking-lifecycle.types';
 
+type CapturedPayment = { paymentId: string; bookingIntentId: string; userId: string };
+
 function isTransactionEventContext(
   value: Prisma.TransactionClient | TransactionEventContext | undefined,
 ): value is TransactionEventContext {
@@ -342,6 +344,7 @@ export class BookingLifecycleService {
     passengerSnapshot: PassengerSnapshot,
     tx?: Prisma.TransactionClient,
     context?: TransactionEventContext,
+    captured?: CapturedPayment,
   ): Promise<Booking> {
     if (!flightSnapshot?.segments?.length) {
       throw new BadRequestException('Flight snapshot must contain at least one segment');
@@ -353,8 +356,20 @@ export class BookingLifecycleService {
       const updateResult = await client.booking.updateMany({
         // A captured Stripe intent plus a Duffel order is authoritative. A concurrent
         // stale-worker failure is therefore recoverable, but completed records remain immutable.
-        where: { id: bookingId, status: { in: [BookingStatus.PROCESSING, BookingStatus.FAILED] } },
+        where: {
+          id: bookingId,
+          status: { in: [BookingStatus.PROCESSING, BookingStatus.FAILED] },
+          ...(captured && {
+            userId: captured.userId,
+            bookingIntentId: captured.bookingIntentId,
+            bookingIntent: {
+              userId: captured.userId,
+              payments: { some: { id: captured.paymentId, status: 'SUCCEEDED' } },
+            },
+          }),
+        },
         data: {
+          ...(captured && { paymentId: captured.paymentId }),
           status: BookingStatus.CONFIRMED,
           failureReason: null,
           pnrReference,
@@ -369,6 +384,15 @@ export class BookingLifecycleService {
       const booking = await client.booking.findUnique({ where: { id: bookingId } });
       if (!booking) {
         throw new NotFoundException('Booking not found');
+      }
+
+      if (captured && updateResult.count === 0 && (
+        booking.userId !== captured.userId ||
+        booking.bookingIntentId !== captured.bookingIntentId ||
+        booking.paymentId !== captured.paymentId ||
+        (booking.status !== BookingStatus.CONFIRMED && booking.status !== BookingStatus.COMPLETED)
+      )) {
+        throw new ConflictException('Booking does not match the captured payment');
       }
 
       if (updateResult.count > 0) {
@@ -395,6 +419,7 @@ export class BookingLifecycleService {
     passengerSnapshot: PassengerSnapshot,
     tx?: Prisma.TransactionClient,
     context?: TransactionEventContext,
+    captured?: CapturedPayment,
   ): Promise<Booking> {
     return this.updateToConfirmed(
       bookingId,
@@ -404,6 +429,7 @@ export class BookingLifecycleService {
       passengerSnapshot,
       tx,
       context,
+      captured,
     );
   }
 

@@ -498,6 +498,7 @@ describe('PaymentFulfillmentSaga', () => {
         baseSnapshots.passengerSnapshot,
         expect.anything(),
         expect.anything(),
+        { paymentId, bookingIntentId: baseBookingIntent.id, userId },
       );
       expect(mockPrisma.ledgerEntry.createMany).toHaveBeenCalled();
       expect(mockPaymentMethod.saveMethod).toHaveBeenCalledWith(userId, 'cus-123', 'pi-123');
@@ -2488,6 +2489,7 @@ describe('PaymentFulfillmentSaga', () => {
         baseSnapshots.passengerSnapshot,
         expect.anything(),
         expect.anything(),
+        { paymentId, bookingIntentId: baseBookingIntent.id, userId },
       );
       expect(mockPublisher.publish).toHaveBeenCalledWith([mockEvent]);
       const txCommitIndex = executionOrder.lastIndexOf('transaction:commit');

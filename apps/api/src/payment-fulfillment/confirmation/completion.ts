@@ -196,6 +196,7 @@ export async function completeCaptured(
         snapshotOutcome.passengerSnapshot,
         tx,
         eventContext,
+        { paymentId: payment.id, bookingIntentId: payment.bookingIntentId, userId },
       );
 
       await tx.ledgerEntry.createMany({
