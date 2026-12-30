@@ -1,3 +1,4 @@
+import { freshOffer, paidOrder } from './supplier-offer.fixture';
 process.env.ENCRYPTION_KEY = 'a'.repeat(64);
 process.env.STRIPE_SECRET_KEY = 'sk_test_fake';
 process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_fake';
@@ -41,6 +42,9 @@ function assertDisposableDatabase(): void {
 interface MockDuffelOrder {
   id: string;
   booking_reference: string;
+  payment_status: { awaiting_payment: boolean };
+  total_amount: string;
+  total_currency: string;
   slices: Array<{
     duration: string;
     segments: Array<{
@@ -73,6 +77,7 @@ interface MockDuffelOrder {
   passengers: Array<{
     id: string;
     type: string;
+    born_on: string;
     given_name: string;
     family_name: string;
   }>;
@@ -131,9 +136,7 @@ describe('Payment Fulfillment (E2E Characterization)', () => {
     assertDisposableDatabase();
 
     // Human approval 2026-10-02: supply the existing adult fixture at the new offer boundary.
-    jest.spyOn(duffelOrderAdapter, 'getOfferById').mockResolvedValue({
-      passengers: [{ id: 'pas_1', type: 'adult' }],
-    });
+    jest.spyOn(duffelOrderAdapter, 'getOfferById').mockImplementation(async (id) => freshOffer(id));
 
     await prisma.chatHandoff.deleteMany({});
     await prisma.chatSession.deleteMany({});
@@ -289,6 +292,7 @@ describe('Payment Fulfillment (E2E Characterization)', () => {
   ): MockDuffelOrder {
     return {
       id: orderId,
+      ...paidOrder,
       booking_reference: reference,
       slices: [
         {
@@ -327,6 +331,7 @@ describe('Payment Fulfillment (E2E Characterization)', () => {
         {
           id: 'pas_1',
           type: 'adult',
+          born_on: '1990-01-01',
           given_name: 'John',
           family_name: 'Doe',
         },

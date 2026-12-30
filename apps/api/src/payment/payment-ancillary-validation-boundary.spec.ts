@@ -9,6 +9,15 @@ import { AncillaryPaymentValidationService } from './ancillary-payment-validatio
 describe('PaymentService ancillary validation boundary', () => {
   it('rejects a stale selection version before acquiring idempotency or consuming payment side effects', async () => {
     const prisma = {
+      bookingIntent: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'intent-1',
+          userId: 'user-1',
+          status: 'AWAITING_PAYMENT',
+          currentAncillarySelectionId: 'selection-2',
+          ancillaryVersion: 3,
+        }),
+      },
       $transaction: jest.fn(),
       idempotencyKey: {
         findUnique: jest.fn().mockResolvedValue({

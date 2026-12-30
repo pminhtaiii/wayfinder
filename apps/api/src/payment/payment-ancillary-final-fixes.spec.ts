@@ -272,12 +272,39 @@ describe('PaymentService - Final Fixes Spec', () => {
 
   describe('Finding 1: redactDuffelOrder PII redaction', () => {
     it('should redact email, phone_number, born_on, given_name, and family_name recursively in metadata', async () => {
+      const itinerary = {
+        total_amount: '10.00',
+        total_currency: 'USD',
+        slices: [
+          {
+            segments: [
+              {
+                origin: { iata_code: 'SGN' },
+                destination: { iata_code: 'SIN' },
+                departing_at: '2030-01-02T08:00:00Z',
+                arriving_at: '2030-01-02T10:10:00Z',
+              },
+            ],
+          },
+        ],
+      };
+      mockOffersGet.mockResolvedValue({
+        data: {
+          ...itinerary,
+          id: 'offer-1',
+          expires_at: new Date(Date.now() + 900_000).toISOString(),
+          passengers: [{ id: 'p-1', type: 'adult' }],
+        },
+      });
       const duffelOrder = {
+        ...itinerary,
+        payment_status: { awaiting_payment: false },
         id: 'ord-123',
         booking_reference: 'XYZ123',
         passengers: [
           {
             id: 'p-1',
+            type: 'adult',
             email: 'john@example.com',
             phone_number: '+123456789',
             born_on: '1990-01-01',
@@ -336,6 +363,7 @@ describe('PaymentService - Final Fixes Spec', () => {
         passengers: [
           {
             id: 'p-1',
+            type: 'adult',
             email: 'REDACTED',
             phone_number: 'REDACTED',
             born_on: 'REDACTED',

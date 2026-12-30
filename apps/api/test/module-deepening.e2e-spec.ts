@@ -1,3 +1,4 @@
+import { domesticSlices, freshOffer, paidOrder } from './supplier-offer.fixture';
 process.env.ENCRYPTION_KEY = 'a'.repeat(64);
 process.env.STRIPE_SECRET_KEY = 'sk_test_fake';
 process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_fake';
@@ -375,7 +376,7 @@ describe('Nest Composition Architecture Gate (US1 - T014)', () => {
       .mockResolvedValue({ allowed: true, storeError: false });
     offerLookup = jest
       .fn<Promise<{ data: unknown }>, [offerId: string]>()
-      .mockResolvedValue({ data: { passengers: [{ id: 'pas_graph', type: 'adult' }] } });
+      .mockResolvedValue({ data: freshOffer('off_consumer_graph', [{ id: 'pas_graph', type: 'adult' }]) });
     cancellationQuote = jest.fn<
       Promise<{ data: unknown }>,
       [input: { order_id: string }]
@@ -471,7 +472,15 @@ describe('Nest Composition Architecture Gate (US1 - T014)', () => {
       const fetchDouble = jest.spyOn(global, 'fetch').mockImplementation(async () =>
         new Response(
           JSON.stringify({
-            data: { id: 'ord_consumer_graph', booking_reference: 'GRAPH1', passengers: [] },
+            data: {
+              ...paidOrder,
+              id: 'ord_consumer_graph',
+              booking_reference: 'GRAPH1',
+              slices: domesticSlices,
+              passengers: [
+                { id: 'pas_graph', type: 'adult', given_name: 'Ada', family_name: 'Lovelace', born_on: '1990-11-27' },
+              ],
+            },
           }),
           { status: 201, headers: { 'Content-Type': 'application/json' } },
         ),
