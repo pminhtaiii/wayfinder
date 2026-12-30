@@ -80,6 +80,54 @@ describe('PaymentWebhookService', () => {
       },
     });
 
+    it('queues late signed authorization evidence once without confirming or resetting its age', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValueOnce({
+        id: 'pay',
+        status: PaymentStatus.CREATED,
+        fulfillmentWorkflowId: 'workflow',
+      });
+      mockPrisma.paymentEvent.createMany = jest.fn().mockResolvedValue({ count: 1 });
+      mockPrisma.fulfillmentWorkflow = { updateMany: jest.fn().mockResolvedValue({ count: 1 }) };
+      await service.handleWebhookEvent(
+        createMockEvent('payment_intent.amount_capturable_updated', 'requires_capture'),
+      );
+      expect(mockPrisma.fulfillmentWorkflow.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'workflow',
+          currentPaymentId: 'pay',
+          state: 'AUTHORIZING',
+          firstUncertainAt: null,
+        },
+        data: { firstUncertainAt: expect.any(Date), nextReconcileAt: expect.any(Date) },
+      });
+      expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+      expect(mockPrisma.bookingIntent.update).not.toHaveBeenCalled();
+    });
+
+    it('retains signed capture evidence without confirming an enrolled booking', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValueOnce({
+        id: 'pay',
+        status: PaymentStatus.AUTHORIZED,
+        fulfillmentWorkflowId: 'workflow',
+      });
+      mockPrisma.paymentEvent.createMany = jest.fn().mockResolvedValue({ count: 1 });
+      mockPrisma.fulfillmentWorkflow = { updateMany: jest.fn() };
+      await service.handleWebhookEvent(createMockEvent('payment_intent.succeeded', 'succeeded'));
+      expect(mockPrisma.paymentEvent.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            paymentId: 'pay',
+            stripeEventId,
+            newStatus: PaymentStatus.AUTHORIZED,
+          }),
+        ],
+        skipDuplicates: true,
+      });
+      expect(mockPrisma.fulfillmentWorkflow.updateMany).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+      expect(mockPrisma.bookingIntent.update).not.toHaveBeenCalled();
+    });
+
     it('T003: deduplicates events if stripeEventId already processed', async () => {
       mockPrisma.paymentEvent.findUnique.mockResolvedValueOnce({ id: 1n });
 

@@ -1,5 +1,5 @@
-import { hasStripePaymentIntentId } from '@/payment-fulfillment/stripe-payment-intent-reference';
 import { HttpStatus } from '@nestjs/common';
+import { hasStripePaymentIntentId } from '../stripe-payment-intent-reference';
 import type { SagaOwnership } from '@/idempotency/payment-idempotency.service';
 import type { PortInvocationControl, AuthorizeHoldOutcome } from '../ports';
 import { compensate } from './compensation';
@@ -30,7 +30,7 @@ export async function recoverBackground(
     };
 
     const payment = await services.prisma.payment.findUnique({
-      where: { id: paymentId },
+      where: { id: paymentId, bookingIntent: { userId } },
       include: {
         ancillarySelection: {
           include: {
@@ -43,6 +43,8 @@ export async function recoverBackground(
 
     if (
       !payment ||
+      payment.fulfillmentWorkflowId ||
+      payment.status === 'RESERVED' ||
       !hasStripePaymentIntentId(payment) ||
       payment.status === 'SUCCEEDED' ||
       payment.status === 'CANCELLED' ||
