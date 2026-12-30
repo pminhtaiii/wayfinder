@@ -3,6 +3,21 @@ import test from 'node:test';
 import { protectedChanges, protectedScriptsChanged, relevant } from '../../scripts/ci/e2e-policy.mjs';
 import { assertEndToEnd, scopedChecks } from '../../scripts/agents/e2e-completion.mjs';
 
+test('journey selection, reporting and isolated runners are protected E2E inputs', () => {
+  for (const path of [
+    'scripts/ci/e2e-journeys.json',
+    'scripts/ci/e2e-journeys.mjs',
+    'scripts/ci/journey-reporter.cjs',
+    'scripts/ci/quality-storage.mjs',
+    'scripts/ci/run-quality.mjs',
+    'tests/ci/e2e-journeys.test.mjs',
+  ]) {
+    assert.equal(relevant([path]), true, path);
+    assert.deepEqual(protectedChanges(['M', path]), [path]);
+    assert.deepEqual(protectedChanges(['D', path]), [path]);
+  }
+});
+
 test('existing checkout and system commands require approval for changes and removal', () => {
   for (const key of ['test:checkout', 'test:system', 'test:checkout:smoke', 'test:system:chat']) {
     const original = { [key]: 'run suite' };

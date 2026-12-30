@@ -2,7 +2,8 @@ import { defineConfig } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
-const web = 'http://127.0.0.1:3410';
+// Playwright's HTTP request client accepts Secure session cookies on localhost.
+const web = 'http://localhost:3410';
 const api = 'http://127.0.0.1:3411';
 
 export default defineConfig({

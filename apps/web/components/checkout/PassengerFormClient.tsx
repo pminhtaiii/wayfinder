@@ -24,13 +24,14 @@ function safeErrorMessage(status: number, code: unknown): string {
 }
 
 export function PassengerFormClient({
+  apiUrl,
   flight,
   profile,
   offerPassengers,
   accessToken,
   offerId,
   handoff = false,
-}: PassengerFormClientProps) {
+}: PassengerFormClientProps & { apiUrl: string }) {
   const router = useRouter();
   const [passengers, setPassengers] = useState<FormPassenger[]>(() =>
     initialPassengers(flight, offerPassengers),
@@ -158,7 +159,6 @@ export function PassengerFormClient({
     }
 
     setLoading(true);
-    const apiUrl = handoff ? '' : process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
     const traceId = globalThis.crypto?.randomUUID?.() ?? `checkout-${Date.now()}`;
     const correlationId = globalThis.crypto?.randomUUID?.() ?? `booking-${Date.now()}`;
     const sources = buildSources();
