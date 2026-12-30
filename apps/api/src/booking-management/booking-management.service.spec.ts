@@ -14,6 +14,7 @@ import {
 describe('BookingManagementService', () => {
   let service: BookingManagementService;
   let prisma: {
+    airport: { findMany: jest.Mock };
     booking: {
       findMany: jest.Mock;
       findUnique: jest.Mock;
@@ -30,6 +31,7 @@ describe('BookingManagementService', () => {
 
   beforeEach(() => {
     prisma = {
+      airport: { findMany: jest.fn() },
       booking: {
         findMany: jest.fn(),
         findUnique: jest.fn(),
@@ -384,6 +386,78 @@ describe('BookingManagementService', () => {
       ...overrides,
     });
 
+    it('resolves local snapshot times in the originating and arriving airports for checkout', async () => {
+      const segment = {
+        departureAt: '2099-07-10T12:00:00',
+        arrivalAt: '2099-07-10T20:00:00',
+        departureAirport: { iataCode: 'SFO', city: 'San Francisco', name: 'SFO' },
+        arrivalAirport: { iataCode: 'JFK', city: 'New York', name: 'JFK' },
+        airline: { iataCode: 'TA', name: 'Test Air' },
+        flightNumber: '100',
+        duration: 'PT5H',
+      };
+      prisma.booking.findUnique.mockResolvedValue(mockDetailBooking({
+        flightSnapshot: { segments: [segment] },
+        departureAt: new Date('2099-07-10T12:00:00Z'),
+      }));
+      prisma.airport.findMany.mockResolvedValue([
+        { iataCode: 'SFO', timezone: 'America/Los_Angeles' },
+        { iataCode: 'JFK', timezone: 'America/New_York' },
+      ]);
+      const detail = await service.getBookingDetail('booking-1', 'user-1');
+      expect(prisma.airport.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.airport.findMany).toHaveBeenCalledWith({
+        where: { iataCode: { in: ['SFO', 'JFK'] } },
+        select: { iataCode: true, timezone: true },
+      });
+      const resolved = {
+        ...segment,
+        departureAt: '2099-07-10T12:00:00-07:00',
+        arrivalAt: '2099-07-10T20:00:00-04:00',
+      };
+      expect(detail.flightSnapshot).toEqual({ segments: [resolved] });
+      expect(detail.currentItinerary).toMatchObject({
+        segments: [resolved],
+        nextUnflownDepartureAt: resolved.departureAt,
+        finalArrivalAt: resolved.arrivalAt,
+      });
+      expect(detail.departureAt).toBe('2099-07-10T19:00:00.000Z');
+      expect(segment.departureAt).toBe('2099-07-10T12:00:00');
+    });
+
+    it('does not publish guessed instants when a local departure cannot be resolved', async () => {
+      prisma.booking.findUnique.mockResolvedValue(mockDetailBooking({
+        flightSnapshot: {
+          segments: [{
+            departureAirport: { iataCode: 'SFO' },
+            departureAt: '2026-11-01T01:30:00',
+            arrivalAt: '2026-11-01T17:00:00Z',
+          }],
+        },
+      }));
+      prisma.airport.findMany.mockResolvedValue([{ iataCode: 'SFO', timezone: 'America/Los_Angeles' }]);
+      const detail = await service.getBookingDetail('booking-1', 'user-1');
+      expect(detail.departureAt).toBeNull();
+      expect(detail.currentItinerary.segments).toEqual([]);
+      expect(detail.currentItinerary.nextUnflownDepartureAt).toBeNull();
+    });
+
+    it('projects a reserved payment as pending without a provider ID', async () => {
+      const booking = mockDetailBooking({
+        payment: {
+          id: 'pay-reserved',
+          status: 'RESERVED',
+          stripePaymentIntentId: null,
+          ancillarySelection: null,
+        },
+      });
+      prisma.booking.findUnique.mockResolvedValue(booking);
+
+      const detail = await service.getBookingDetail('booking-1', 'user-1');
+
+      expect(detail.payment).toEqual({ id: 'pay-reserved', status: 'PENDING' });
+      expect(detail.payment).not.toHaveProperty('stripePaymentIntentId');
+    });
     it('throws NotFoundException if booking not found', async () => {
       prisma.booking.findUnique.mockResolvedValue(null);
 
