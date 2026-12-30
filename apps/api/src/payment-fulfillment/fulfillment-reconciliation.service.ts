@@ -113,7 +113,15 @@ export class FulfillmentReconciliationService {
     return present(result);
   }
 
-  @Interval(5000)
+  async nextRecoveryJob() {
+    return this.prisma.fulfillmentWorkflow.findFirst({
+      where: recoverable,
+      orderBy: [{ nextReconcileAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
+      select: { id: true, nextReconcileAt: true },
+    });
+  }
+
+  @Interval('fulfillment-reconciliation', 5000)
   async sweep() {
     if (this.sweeping) return;
     this.sweeping = true;
