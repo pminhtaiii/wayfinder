@@ -45,6 +45,28 @@ describe('DuffelAncillaryAdapter', () => {
     adapter = module.get<DuffelAncillaryAdapter>(DuffelAncillaryAdapter);
   });
 
+  it('uses the loopback supplier for both catalog and repricing in the standalone test server', async () => {
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      NODE_ENV: 'test',
+      DUFFEL_API_URL: 'http://127.0.0.1:4100',
+      DUFFEL_ACCESS_TOKEN: 'controlled',
+    });
+    try {
+      delete process.env.JEST_WORKER_ID;
+      const offer = { id: 'off_local', available_services: [{ passenger_ids: ['pas_local'] }] };
+      offersGet.mockResolvedValue({ data: offer });
+      seatMapsGet.mockResolvedValue({ data: [] });
+      offersGetPriced.mockResolvedValue({ data: offer });
+      const [, catalog] = await adapter.getCatalogData(offer.id);
+      expect(catalog).toBe(offer);
+      expect(await adapter.getPricedOffer(offer.id, [])).toBe(offer);
+      expect(reserveAttempt).toHaveBeenCalledTimes(3);
+    } finally {
+      env.restore();
+    }
+  });
+
   it('resolves through Nest and returns the raw offer data with available services', async () => {
     const rawOffer = { id: 'off_123', available_services: [] };
     offersGet.mockResolvedValue({ data: rawOffer });
