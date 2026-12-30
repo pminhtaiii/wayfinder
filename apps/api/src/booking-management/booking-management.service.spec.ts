@@ -140,6 +140,35 @@ describe('BookingManagementService', () => {
       ...overrides,
     });
 
+    it('uses airport time before selecting a tab, paginating or checking completion', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-07-10T15:00:00Z'));
+      try {
+        const flight = mockBaseBooking({
+          departureAt: new Date('2026-07-10T12:00:00Z'),
+          flightSnapshot: {
+            segments: [{
+              departureAt: '2026-07-10T12:00:00',
+              departureAirport: { iataCode: 'SFO' },
+            }],
+          },
+        });
+        prisma.airport.findMany.mockResolvedValue([{ iataCode: 'SFO', timezone: 'America/Los_Angeles' }]);
+        prisma.booking.findMany.mockResolvedValue([flight, { ...flight, id: 'b-2' }]);
+        const upcoming = await service.listBookings('user-1', 'upcoming', 1, 1);
+        expect(prisma.airport.findMany).toHaveBeenCalledTimes(1);
+        expect(upcoming.pagination.total).toBe(2);
+        expect(upcoming.bookings[0].departureAt).toBe('2026-07-10T19:00:00.000Z');
+        expect(bookingLifecycleService.checkAndCompleteBooking).toHaveBeenCalledWith(
+          expect.objectContaining({ departureAt: new Date('2026-07-10T19:00:00Z') }),
+        );
+        expect((await service.listBookings('user-1', 'past', 1, 1)).pagination.total).toBe(0);
+        jest.setSystemTime(new Date('2026-07-10T19:00:00Z'));
+        expect((await service.listBookings('user-1', 'past', 1, 1)).pagination.total).toBe(2);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('queries upcoming bookings with active statuses and departure in the future or null', async () => {
       const b1 = mockBaseBooking({ id: 'b-1', status: BookingStatus.CONFIRMED });
       const b2 = mockBaseBooking({
@@ -164,7 +193,6 @@ describe('BookingManagementService', () => {
               BookingStatus.FAILED,
             ],
           },
-          OR: [{ departureAt: null }, { departureAt: { gt: expect.any(Date) } }],
         },
         include: expect.any(Object),
       });
@@ -202,29 +230,18 @@ describe('BookingManagementService', () => {
       expect(prisma.booking.findMany).toHaveBeenCalledWith({
         where: {
           userId: 'user-1',
-          OR: [
-            {
-              status: {
-                in: [
-                  BookingStatus.COMPLETED,
-                  BookingStatus.CANCELLED_AND_REFUNDED,
-                  BookingStatus.CANCELLED_NO_REFUND,
-                ],
-              },
-            },
-            {
-              status: {
-                in: [
-                  BookingStatus.PROCESSING,
-                  BookingStatus.CONFIRMED,
-                  BookingStatus.CANCELLATION_PENDING,
-                  BookingStatus.CANCELLED_PENDING_REFUND,
-                  BookingStatus.FAILED,
-                ],
-              },
-              departureAt: { lte: expect.any(Date) },
-            },
-          ],
+          status: {
+            in: [
+              BookingStatus.COMPLETED,
+              BookingStatus.CANCELLED_AND_REFUNDED,
+              BookingStatus.CANCELLED_NO_REFUND,
+              BookingStatus.PROCESSING,
+              BookingStatus.CONFIRMED,
+              BookingStatus.CANCELLATION_PENDING,
+              BookingStatus.CANCELLED_PENDING_REFUND,
+              BookingStatus.FAILED,
+            ],
+          },
         },
         include: expect.any(Object),
       });
@@ -241,17 +258,17 @@ describe('BookingManagementService', () => {
         mockBaseBooking({
           id: 'b-3',
           status: BookingStatus.CONFIRMED,
-          departureAt: new Date('2026-09-01T10:00:00Z'),
+          departureAt: new Date(Date.now() + 2 * 86400000),
         }),
         mockBaseBooking({
           id: 'b-4',
           status: BookingStatus.CONFIRMED,
-          departureAt: new Date('2026-09-02T10:00:00Z'),
+          departureAt: new Date(Date.now() + 3 * 86400000),
         }),
         mockBaseBooking({
           id: 'b-5',
           status: BookingStatus.CONFIRMED,
-          departureAt: new Date('2026-09-03T10:00:00Z'),
+          departureAt: new Date(Date.now() + 4 * 86400000),
         }),
       ];
 
@@ -421,6 +438,9 @@ describe('BookingManagementService', () => {
         nextUnflownDepartureAt: resolved.departureAt,
         finalArrivalAt: resolved.arrivalAt,
       });
+      expect(bookingLifecycleService.checkAndCompleteBooking).toHaveBeenCalledWith(
+        expect.objectContaining({ departureAt: new Date('2099-07-10T19:00:00Z') }),
+      );
       expect(detail.departureAt).toBe('2099-07-10T19:00:00.000Z');
       expect(segment.departureAt).toBe('2099-07-10T12:00:00');
     });
@@ -487,7 +507,10 @@ describe('BookingManagementService', () => {
       { label: 'boolean segments', snapshot: { segments: false } },
       { label: 'object segments', snapshot: { segments: { supplierSegmentId: 'seg_1' } } },
     ])('preserves $label snapshots in booking detail and list responses', async ({ snapshot }): Promise<void> => {
-      const booking = mockDetailBooking({ flightSnapshot: snapshot });
+      const booking = mockDetailBooking({
+        flightSnapshot: snapshot,
+        departureAt: new Date(Date.now() + 86400000),
+      });
       prisma.booking.findUnique.mockResolvedValue(booking);
       prisma.booking.findMany.mockResolvedValue([booking]);
 
