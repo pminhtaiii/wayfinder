@@ -1,0 +1,12 @@
+{
+  "rootDir": ".",
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "testEnvironment": "node",
+  "testTimeout": 180000,
+  "testRegex": "fulfillment-(payment-lifecycle|reconciliation|recovery-migration)\\.e2e-spec\\.ts$",
+  "transform": { "^.+\\.(t|j)s$": "ts-jest" },
+  "moduleNameMapper": {
+    "^@/(.*)$": "<rootDir>/../src/$1",
+    "^@shared/(.*)$": "<rootDir>/../../../packages/shared/src/$1"
+  }
+}

@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -7,6 +8,15 @@ import {
   Optional,
 } from '@nestjs/common';
 import { PrismaService } from '@/prisma/prisma.service';
+import { hasStripePaymentIntentId } from './stripe-payment-intent-reference';
+import { EnrolledConfirmation } from './confirmation/enrolled';
+import { reconcileRejection } from './confirmation/reconcile-rejection';
+import type { Payment } from '@prisma/client';
+import {
+  FulfillmentWorkflowRepository,
+  type WorkflowClaim,
+} from './fulfillment-workflow.repository';
+import { ProviderOperationService } from './provider-operation.service';
 import {
   PaymentIdempotencyService,
   SagaOwnership,
@@ -55,6 +65,8 @@ export class PaymentFulfillmentSaga {
     private readonly bookingPassengerFinalValidator?: BookingPassengerFinalValidatorService,
     @Optional()
     private readonly publisher?: BookingEventPublisherService,
+    @Optional() private readonly workflows?: FulfillmentWorkflowRepository,
+    @Optional() private readonly operations?: ProviderOperationService,
   ) {}
 
   private get services(): ConfirmationServices {
@@ -68,6 +80,24 @@ export class PaymentFulfillmentSaga {
       auditService: this.auditService,
       publisher: this.publisher,
     };
+  }
+
+  async reconcileRejection(
+    claim: WorkflowClaim,
+    payment: Payment,
+    bookingId: string,
+    actorId: string | null,
+  ): Promise<boolean> {
+    if (!this.workflows || !this.operations) throw new ConflictException('Workflow unavailable');
+    return reconcileRejection({
+      claim,
+      payment,
+      bookingId,
+      actorId,
+      services: this.services,
+      workflows: this.workflows,
+      journal: this.operations,
+    });
   }
 
   async confirmPayment(
@@ -210,6 +240,7 @@ export class PaymentFulfillmentSaga {
     }
 
     const currentOwnership = ownership;
+    let claim: WorkflowClaim | null = null;
     const control: PortInvocationControl = {
       beforeInvoke: () => this.idempotency.assertOwned(currentOwnership),
     };
@@ -238,6 +269,9 @@ export class PaymentFulfillmentSaga {
 
       if (payment.bookingIntent.userId !== userId) {
         throw new ForbiddenException('You do not own this payment');
+      }
+      if (payment.status === 'RESERVED' || !hasStripePaymentIntentId(payment)) {
+        throw new ConflictException('Payment is awaiting provider confirmation');
       }
 
       if (dto.bookingId && typeof this.prisma.booking?.findUnique === 'function') {
@@ -278,6 +312,54 @@ export class PaymentFulfillmentSaga {
         control,
         bookingId: canonicalBooking.id,
       };
+      if (payment.fulfillmentWorkflowId) {
+        if (!this.workflows || !this.operations)
+          throw new ConflictException('Workflow unavailable');
+        if (payment.status === 'SUCCEEDED' && payment.bookingIntent.status === 'CONFIRMED') {
+          return await restoreCompleted(services, request);
+        }
+        claim = await this.workflows.acquireClaim(payment.bookingIntentId, {
+          kind: 'SAGA',
+          actorId: userId,
+        });
+        if (!claim || claim.workflowId !== payment.fulfillmentWorkflowId) {
+          return { status: 'PENDING', paymentId: payment.id };
+        }
+        const enrolled = new EnrolledConfirmation(
+          services,
+          this.workflows,
+          this.operations,
+          claim,
+          request,
+        );
+        request.enrolled = enrolled;
+        control.beforeInvoke = async () => {
+          await services.idempotency.assertOwned(currentOwnership);
+          await enrolled.checkpoint();
+        };
+        await enrolled.checkpoint();
+        const existing = await this.prisma.providerOperation.findMany({
+          where: {
+            workflowId: claim.workflowId,
+            paymentId: payment.id,
+            purpose: { in: ['ORDER_CREATE', 'CAPTURE'] },
+          },
+        });
+        const capture = existing.find((entry) => entry.purpose === 'CAPTURE');
+        const order = existing.find((entry) => entry.purpose === 'ORDER_CREATE');
+        if (capture && capture.status !== 'NOT_STARTED') {
+          if (capture.status !== 'CONFIRMED' || order?.status !== 'CONFIRMED') {
+            return { status: 'PENDING', paymentId: payment.id };
+          }
+          recoveryPoint = 'captured';
+        } else if (order && order.status !== 'NOT_STARTED') {
+          if (order.status !== 'CONFIRMED') return { status: 'PENDING', paymentId: payment.id };
+          recoveryPoint = 'duffel_order_created';
+        } else {
+          await enrolled.requireAuthorization();
+          recoveryPoint = 'started';
+        }
+      }
       if (recoveryPoint === 'completed') return await restoreCompleted(services, request);
       if (recoveryPoint === 'started') {
         request.payment = await authorizePayment(services, request);
@@ -293,11 +375,17 @@ export class PaymentFulfillmentSaga {
         recoveryPoint = 'duffel_order_created';
       }
       if (recoveryPoint === 'duffel_order_created') {
-        const result = await capturePayment(services, request);
-        if (result.kind === 'succeeded') return result.response;
+        if (request.enrolled) {
+          await request.enrolled.capture();
+          await services.idempotency.advanceSagaCheckpoint(currentOwnership, 'captured');
+        } else {
+          const result = await capturePayment(services, request);
+          if (result.kind === 'succeeded') return result.response;
+        }
         recoveryPoint = 'captured';
       }
       if (recoveryPoint === 'captured') {
+        await request.enrolled?.checkpoint();
         return await completeCaptured(services, request, this.paymentMethodService);
       }
     } catch (error) {
@@ -308,6 +396,8 @@ export class PaymentFulfillmentSaga {
         error instanceof Error ? error.stack : undefined,
       );
       throw error;
+    } finally {
+      if (claim) await this.workflows?.releaseClaim(claim);
     }
   }
 

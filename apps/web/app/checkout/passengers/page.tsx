@@ -1,4 +1,5 @@
 import { protectCheckoutRoute } from '@/lib/checkout';
+import { checkoutApiOrigin } from '@/lib/server/checkout-public-config';
 import { Header } from '@/components/layout/Header';
 import { PassengerFormClient } from '@/components/checkout/PassengerFormClient';
 import { redirect } from 'next/navigation';
@@ -127,6 +128,7 @@ export default async function PassengersPage({ searchParams: query }: Props) {
             </div>
           </div>
           <PassengerFormClient
+            apiUrl=""
             flight={{
               id: 'handoff',
               adults: offer.adults,
@@ -366,6 +368,7 @@ export default async function PassengersPage({ searchParams: query }: Props) {
         </div>
 
         <PassengerFormClient
+          apiUrl={checkoutApiOrigin()}
           flight={flight}
           profile={profile}
           offerPassengers={flight.passengers}

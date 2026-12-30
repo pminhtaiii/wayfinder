@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { enforceTransition } from '@/payment/payment-state-machine';
+import { writeConfirmation } from './types';
 import type { BookingConfirmation, ConfirmationServices, BoundPayment } from './types';
 
 export async function authorizePayment(
@@ -22,7 +23,7 @@ export async function authorizePayment(
       const previousStatus = payment.status;
       const authorizedAmount = payment.amount;
 
-      await services.prisma.$transaction(async (tx) => {
+      await writeConfirmation(services, request, async (tx) => {
         const updateResult = await tx.payment.updateMany({
           where: { id: paymentId, status: 'CREATED' },
           data: { status: 'AUTHORIZED' },

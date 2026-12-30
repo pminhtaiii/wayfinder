@@ -10,6 +10,7 @@ test.beforeEach(async ({ request }) => {
 
 test('handoff stays server-side until a validated intent succeeds exactly once', async ({
   page,
+  baseURL,
 }) => {
   const token = 'chk_handoff_v1_' + randomBytes(32).toString('base64url');
   const cookie = async () =>
@@ -72,7 +73,7 @@ test('handoff stays server-side until a validated intent succeeds exactly once',
   }, token);
   const redirect = await bootstrap;
   expect(redirect.status()).toBe(303);
-  expect(redirect.headers().location).toBe('http://127.0.0.1:3410/checkout/passengers');
+  expect(redirect.headers().location).toBe(`${baseURL}/checkout/passengers`);
   expect(await cookie()).toMatchObject({
     httpOnly: true,
     secure: true,
@@ -134,7 +135,7 @@ test('a revised chat fare survives refresh after the handoff is consumed', async
     {
       name: 'chat_handoff_token',
       value: 'chk_handoff_v1_' + randomBytes(32).toString('base64url'),
-      domain: '127.0.0.1',
+      domain: 'localhost',
       path: '/',
       httpOnly: true,
       secure: true,

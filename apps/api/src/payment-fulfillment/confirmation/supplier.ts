@@ -10,6 +10,7 @@ import type { BookingPassengerFinalValidatorService } from '@/booking-intent/boo
 import type { TransactionEventContext } from '@/domain-events';
 import { enforceTransition } from '@/payment/payment-state-machine';
 import type { EphemeralPassenger, FulfillmentGatewayPort } from '../ports';
+import { writeConfirmation } from './types';
 import { BookingConfirmation, ConfirmationServices, describeError, isOwnershipLost } from './types';
 
 // Map interface shapes to implicit index signatures for Prisma without changing the evidence.
@@ -40,7 +41,7 @@ async function failBeforeOrder(
     bookingIntent.paymentAttemptCount < 2 ? 'AWAITING_PAYMENT' : 'CANCELLED';
 
   let eventContext: TransactionEventContext | undefined;
-  await services.prisma.$transaction(async (tx) => {
+  await writeConfirmation(services, request, async (tx) => {
     eventContext = services.publisher ? services.publisher.createContext(tx) : { tx, events: [] };
     await tx.payment.update({
       where: { id: payment.id },
@@ -248,21 +249,21 @@ export async function createSupplierOrder(
 
   let orderOutcome: Awaited<ReturnType<FulfillmentGatewayPort['createOrder']>>;
   try {
-    orderOutcome = await services.fulfillmentGateway.createOrder(
-      {
-        offerId: bookingIntent.supplierOfferId,
-        passengers: passengersToOrder,
-        services: selectedServices.length > 0 ? selectedServices : undefined,
-        metadata: {
-          bookingIntentId: bookingIntent.id,
-          paymentId: payment.id,
-        },
-        idempotencyKey,
+    const input = {
+      offerId: bookingIntent.supplierOfferId,
+      passengers: passengersToOrder,
+      services: selectedServices.length > 0 ? selectedServices : undefined,
+      metadata: {
+        bookingIntentId: bookingIntent.id,
+        paymentId: payment.id,
       },
-      control,
-    );
+      idempotencyKey,
+    };
+    orderOutcome = request.enrolled
+      ? await request.enrolled.order(input)
+      : await services.fulfillmentGateway.createOrder(input, control);
   } catch (fulfillmentError: unknown) {
-    if (isOwnershipLost(fulfillmentError)) {
+    if (request.enrolled || isOwnershipLost(fulfillmentError)) {
       throw fulfillmentError;
     }
 
@@ -289,7 +290,7 @@ export async function createSupplierOrder(
 
   const evidence: JsonShape<typeof orderOutcome.evidence> = orderOutcome.evidence;
   await services.idempotency.assertOwned(currentOwnership);
-  await services.prisma.$transaction(async (tx) => {
+  await writeConfirmation(services, request, async (tx) => {
     const currentPayment = await tx.payment.findUnique({ where: { id: payment.id } });
     if (currentPayment?.status !== 'AUTHORIZED') {
       throw new ConflictException(`Payment ${payment.id} status is no longer AUTHORIZED`);

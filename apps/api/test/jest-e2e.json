@@ -4,7 +4,11 @@
   "testEnvironment": "node",
   "testTimeout": 30000,
   "testRegex": ".e2e-spec.ts$",
-  "testPathIgnorePatterns": ["[.-]performance\\.e2e-spec\\.ts$"],
+  "testPathIgnorePatterns": [
+    "[.-]performance\\.e2e-spec\\.ts$",
+    "fulfillment-(payment-lifecycle|reconciliation|recovery-migration)\\.e2e-spec\\.ts$",
+    "fulfillment-provider-timeout\\.e2e-spec\\.ts$"
+  ],
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
   },

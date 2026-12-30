@@ -4,7 +4,9 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '@/prisma/prisma.service';
 import { BookingLifecycleService } from '@/booking-lifecycle/booking-lifecycle.service';
 import { BookingWithRelations } from '@/booking-lifecycle/booking-lifecycle.types';
+import { detailTimes } from './airport-time';
 import { FlightSegmentSnapshotDto } from '@shared/booking-types';
+import { toPublicPaymentStatus } from '@shared/types/payment.types';
 import {
   BookingDisruptionDto,
   CurrentItineraryDto,
@@ -279,6 +281,14 @@ export class BookingManagementService {
         }
       : null;
 
+    const times = await detailTimes(this.prisma, booking.flightSnapshot, booking.departureAt);
+    // Keep the original snapshot available, but never present part of a route
+    // as a complete itinerary when a local clock reading is ambiguous.
+    const itinerary = this.mapDisruptionAndItinerary({
+      ...booking,
+      flightSnapshot: times.complete ? times.flightSnapshot : null,
+    } as unknown as BookingWithRelations);
+
     return {
       id: booking.id,
       status: booking.status,
@@ -287,14 +297,17 @@ export class BookingManagementService {
       duffelOrderId: booking.supplierOrderId,
       totalAmount: booking.totalAmount.toString(),
       currency: booking.currency,
-      departureAt: booking.departureAt?.toISOString() ?? null,
-      flightSnapshot: projectFlightSnapshot(booking.flightSnapshot),
+      departureAt: times.departureAt?.toISOString() ?? null,
+      flightSnapshot: projectFlightSnapshot(times.flightSnapshot),
       passengerSnapshot: booking.passengerSnapshot,
       payment: booking.payment
         ? {
             id: booking.payment.id,
-            status: booking.payment.status,
-            stripePaymentIntentId: booking.payment.stripePaymentIntentId,
+            status: toPublicPaymentStatus(booking.payment.status),
+            ...(typeof booking.payment.stripePaymentIntentId === 'string' &&
+            booking.payment.stripePaymentIntentId.trim().length > 0
+              ? { stripePaymentIntentId: booking.payment.stripePaymentIntentId }
+              : {}),
           }
         : null,
       bookingIntent: {
@@ -315,7 +328,7 @@ export class BookingManagementService {
       createdAt: booking.createdAt.toISOString(),
       updatedAt: booking.updatedAt.toISOString(),
       ancillarySummary,
-      ...this.mapDisruptionAndItinerary(booking as unknown as BookingWithRelations),
+      ...itinerary,
     };
   }
 

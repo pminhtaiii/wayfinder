@@ -109,9 +109,15 @@ export class DuffelAncillaryAdapter {
   }
 
   private isMockMode(): boolean {
+    // Standalone test servers can use an isolated supplier. Its passenger IDs
+    // must survive search, ancillary selection and repricing.
+    const localSupplier = /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(
+      process.env.DUFFEL_API_URL?.trim() ?? '',
+    );
     return (
       process.env.JEST_WORKER_ID === undefined &&
-      (process.env.NODE_ENV === 'test' || process.env.DUFFEL_ACCESS_TOKEN === 'mock')
+      (process.env.DUFFEL_ACCESS_TOKEN === 'mock' ||
+        (process.env.NODE_ENV === 'test' && !localSupplier))
     );
   }
 

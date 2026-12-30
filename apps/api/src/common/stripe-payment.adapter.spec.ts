@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import Stripe from 'stripe';
 import { StripeService } from './stripe.service';
 import { StripePaymentAdapter } from './stripe-payment.adapter';
 import { StripeModule } from './stripe.module';
@@ -12,6 +13,7 @@ import {
   AdmissionQueueFullException,
   AdmissionTimeoutException,
 } from '@/payment-fulfillment/utils/bounded-semaphore';
+import { buildMockPaymentIntent } from './stripe-test-fixtures';
 
 describe('StripePaymentAdapter', () => {
   let stripeService: jest.Mocked<StripeService>;
@@ -92,15 +94,13 @@ describe('StripePaymentAdapter', () => {
       ['STRIPE_ADMISSION_TIMEOUT_MS', '2.5'],
       ['STRIPE_ADMISSION_TIMEOUT_MS', '-1'],
       ['STRIPE_ADMISSION_TIMEOUT_MS', '0'],
-    ])(
-      'throws an Error naming the variable when %s is set to %p',
-      (envVar, invalidValue) => {
-        process.env[envVar] = invalidValue;
-        expect(() => new StripePaymentAdapter(stripeService)).toThrow(
-          `Invalid configuration for ${envVar}: "${invalidValue}"`,
-        );
-      },
-    );
+    ])('throws an Error naming the variable when %s is set to %p', (envVar, invalidValue) => {
+      process.env[envVar] = invalidValue;
+
+      expect(() => new StripePaymentAdapter(stripeService)).toThrow(
+        `Invalid configuration for ${envVar}: "${invalidValue}"`,
+      );
+    });
   });
 
   describe('authorizeHold', () => {
@@ -113,118 +113,131 @@ describe('StripePaymentAdapter', () => {
       ['requires_action', 'nonfinal'],
       ['requires_confirmation', 'nonfinal'],
       ['unknown_status_xyz', 'invalid'],
-    ])('normalizes Stripe status "%s" to "%s"', async (stripeStatus, expectedStatus) => {
-      stripeService.retrievePaymentIntent.mockResolvedValue({
-        id: 'pi_test_123',
-        status: stripeStatus,
-        amount: 8500,
-        currency: 'usd',
-      } as any);
+    ])('normalizes Stripe status %p to %p', async (stripeStatus, expectedStatus) => {
+      stripeService.retrievePaymentIntent.mockResolvedValue(
+        Object.assign(
+          buildMockPaymentIntent({
+            id: 'pi_test_1',
+            amount: 5000,
+            currency: 'usd',
+          }),
+          { status: stripeStatus },
+        ),
+      );
 
       const control = createControl();
-      const result = await adapter.authorizeHold('pi_test_123', control);
+      const outcome = await adapter.authorizeHold('pi_test_1', control);
 
-      expect(stripeService.retrievePaymentIntent).toHaveBeenCalledWith('pi_test_123');
-      expect(control.beforeInvoke).toHaveBeenCalledTimes(1);
-      expect(result).toEqual({
+      expect(outcome).toEqual({
         status: expectedStatus,
-        intentId: 'pi_test_123',
-        amount: 8500,
+        intentId: 'pi_test_1',
+        amount: 5000,
         currency: 'usd',
         rawStatus: stripeStatus,
       });
+      expect(control.beforeInvoke).toHaveBeenCalledTimes(1);
+      expect(stripeService.retrievePaymentIntent).toHaveBeenCalledWith('pi_test_1');
+      expect(adapter.semaphore.activeCount).toBe(0);
     });
 
     it('propagates error and releases permit when retrievePaymentIntent throws', async () => {
-      stripeService.retrievePaymentIntent.mockRejectedValue(new Error('Stripe API unreachable'));
-      const control = createControl();
+      stripeService.retrievePaymentIntent.mockRejectedValue(new Error('Network error'));
 
-      await expect(adapter.authorizeHold('pi_fail', control)).rejects.toThrow('Stripe API unreachable');
+      const control = createControl();
+      await expect(adapter.authorizeHold('pi_err', control)).rejects.toThrow('Network error');
       expect(adapter.semaphore.activeCount).toBe(0);
     });
   });
 
   describe('capturePayment', () => {
     it('captures payment intent with captureKey and extracts amount_received', async () => {
-      stripeService.capturePaymentIntent.mockResolvedValue({
-        id: 'pi_cap_123',
-        status: 'succeeded',
-        amount: 12000,
-        amount_received: 12000,
-        currency: 'usd',
-      } as any);
+      stripeService.capturePaymentIntent.mockResolvedValue(
+        buildMockPaymentIntent({
+          id: 'pi_cap_1',
+          status: 'succeeded',
+          amount: 5000,
+          amount_received: 5000,
+          currency: 'usd',
+        }),
+      );
 
       const control = createControl();
-      const result = await adapter.capturePayment('pi_cap_123', 'idemp_key_stripe_capture', control);
+      const outcome = await adapter.capturePayment('pi_cap_1', 'cap_key_1', control);
 
-      expect(stripeService.capturePaymentIntent).toHaveBeenCalledWith(
-        'pi_cap_123',
-        undefined,
-        'idemp_key_stripe_capture',
-      );
-      expect(control.beforeInvoke).toHaveBeenCalledTimes(1);
-      expect(result).toEqual({
+      expect(outcome).toEqual({
         success: true,
-        intentId: 'pi_cap_123',
+        intentId: 'pi_cap_1',
         status: 'succeeded',
-        capturedAmount: 12000,
+        capturedAmount: 5000,
         currency: 'usd',
       });
+      expect(control.beforeInvoke).toHaveBeenCalledTimes(1);
+      expect(stripeService.capturePaymentIntent).toHaveBeenCalledWith(
+        'pi_cap_1',
+        undefined,
+        'cap_key_1',
+      );
       expect(adapter.semaphore.activeCount).toBe(0);
     });
 
     it('falls back to amount when amount_received is undefined or null', async () => {
-      stripeService.capturePaymentIntent.mockResolvedValue({
-        id: 'pi_cap_456',
+      const fallbackPi = buildMockPaymentIntent({
+        id: 'pi_cap_2',
         status: 'succeeded',
-        amount: 9900,
-        amount_received: undefined,
+        amount: 7500,
         currency: 'eur',
-      } as any);
+      });
+      Reflect.deleteProperty(fallbackPi, 'amount_received');
+      stripeService.capturePaymentIntent.mockResolvedValue(fallbackPi);
 
       const control = createControl();
-      const result = await adapter.capturePayment('pi_cap_456', 'idemp_key_fallback', control);
+      const outcome = await adapter.capturePayment('pi_cap_2', 'cap_key_2', control);
 
-      expect(result.capturedAmount).toBe(9900);
-      expect(result.currency).toBe('eur');
+      expect(outcome.capturedAmount).toBe(7500);
+      expect(outcome.currency).toBe('eur');
+      expect(outcome.success).toBe(true);
       expect(adapter.semaphore.activeCount).toBe(0);
     });
 
     it('propagates error and releases permit when capturePaymentIntent throws', async () => {
-      stripeService.capturePaymentIntent.mockRejectedValue(new Error('Card declined on capture'));
-      const control = createControl();
+      stripeService.capturePaymentIntent.mockRejectedValue(new Error('Capture failed'));
 
-      await expect(
-        adapter.capturePayment('pi_cap_fail', 'cap_key', control),
-      ).rejects.toThrow('Card declined on capture');
+      const control = createControl();
+      await expect(adapter.capturePayment('pi_err', 'cap_key_err', control)).rejects.toThrow(
+        'Capture failed',
+      );
       expect(adapter.semaphore.activeCount).toBe(0);
     });
 
     it.each([
-      'processing',
-      'requires_action',
-      'requires_capture',
-      'requires_confirmation',
-      'requires_payment_method',
-      'canceled',
+      ['processing'],
+      ['requires_action'],
+      ['requires_capture'],
+      ['requires_confirmation'],
+      ['requires_payment_method'],
+      ['canceled'],
     ])(
-      'returns success: false when capture returns non-succeeded status "%s"',
-      async (stripeStatus) => {
-        stripeService.capturePaymentIntent.mockResolvedValue({
-          id: 'pi_cap_nonfinal',
-          status: stripeStatus,
-          amount: 5000,
-          amount_received: 0,
-          currency: 'usd',
-        } as any);
+      'returns success: false when capture returns non-succeeded status %p',
+      async (nonSucceededStatus) => {
+        stripeService.capturePaymentIntent.mockResolvedValue(
+          Object.assign(
+            buildMockPaymentIntent({
+              id: 'pi_non_succeeded',
+              amount: 5000,
+              amount_received: 0,
+              currency: 'usd',
+            }),
+            { status: nonSucceededStatus },
+          ),
+        );
 
         const control = createControl();
-        const result = await adapter.capturePayment('pi_cap_nonfinal', 'cap_key', control);
+        const outcome = await adapter.capturePayment('pi_non_succeeded', 'cap_key_ns', control);
 
-        expect(result).toEqual({
+        expect(outcome).toEqual({
           success: false,
-          intentId: 'pi_cap_nonfinal',
-          status: stripeStatus,
+          intentId: 'pi_non_succeeded',
+          status: nonSucceededStatus,
           capturedAmount: 0,
           currency: 'usd',
         });
@@ -235,34 +248,34 @@ describe('StripePaymentAdapter', () => {
 
   describe('voidHold', () => {
     it('calls cancelPaymentIntent and returns VoidHoldOutcome', async () => {
-      stripeService.cancelPaymentIntent.mockResolvedValue({
-        id: 'pi_void_123',
-        status: 'canceled',
-      } as any);
+      stripeService.cancelPaymentIntent.mockResolvedValue(
+        buildMockPaymentIntent({
+          id: 'pi_void_1',
+          status: 'canceled',
+        }),
+      );
 
       const control = createControl();
-      const result = await adapter.voidHold('pi_void_123', control);
+      const outcome = await adapter.voidHold('pi_void_1', control);
 
-      expect(stripeService.cancelPaymentIntent).toHaveBeenCalledWith(
-        'pi_void_123',
-        'pi_void_123-stripe-void',
-      );
-      expect(control.beforeInvoke).toHaveBeenCalledTimes(1);
-      expect(result).toEqual({
+      expect(outcome).toEqual({
         success: true,
-        intentId: 'pi_void_123',
+        intentId: 'pi_void_1',
         status: 'canceled',
       });
+      expect(control.beforeInvoke).toHaveBeenCalledTimes(1);
+      expect(stripeService.cancelPaymentIntent).toHaveBeenCalledWith(
+        'pi_void_1',
+        'pi_void_1-stripe-void',
+      );
       expect(adapter.semaphore.activeCount).toBe(0);
     });
 
     it('propagates error and releases permit when cancelPaymentIntent throws', async () => {
-      stripeService.cancelPaymentIntent.mockRejectedValue(new Error('Cannot cancel captured intent'));
-      const control = createControl();
+      stripeService.cancelPaymentIntent.mockRejectedValue(new Error('Cancel failed'));
 
-      await expect(adapter.voidHold('pi_void_err', control)).rejects.toThrow(
-        'Cannot cancel captured intent',
-      );
+      const control = createControl();
+      await expect(adapter.voidHold('pi_err', control)).rejects.toThrow('Cancel failed');
       expect(adapter.semaphore.activeCount).toBe(0);
     });
   });
@@ -270,141 +283,134 @@ describe('StripePaymentAdapter', () => {
   describe('Invocation Control & Order of Operations', () => {
     it('calls control.beforeInvoke() after permit acquisition and immediately before the SDK call in authorizeHold', async () => {
       const callLog: string[] = [];
-
-      const sem = new BoundedSemaphore(1, 5, 5000);
-      const customAdapter = new StripePaymentAdapter(stripeService, sem);
+      let permitAcquiredBeforeInvoke = false;
 
       const control: PortInvocationControl = {
         beforeInvoke: jest.fn().mockImplementation(async () => {
-          callLog.push(`beforeInvoke:activeCount=${sem.activeCount}`);
+          permitAcquiredBeforeInvoke = adapter.semaphore.activeCount === 1;
+          callLog.push(`beforeInvoke:activeCount=${adapter.semaphore.activeCount}`);
         }),
       };
 
-      stripeService.retrievePaymentIntent.mockImplementation(async () => {
-        callLog.push(`retrievePaymentIntent:activeCount=${sem.activeCount}`);
-        return {
-          id: 'pi_seq_1',
-          status: 'requires_capture',
-          amount: 5000,
-          currency: 'usd',
-        } as any;
-      });
+      stripeService.retrievePaymentIntent.mockImplementation(
+        async (): Promise<Stripe.PaymentIntent> => {
+          callLog.push(`retrievePaymentIntent:activeCount=${adapter.semaphore.activeCount}`);
+          return buildMockPaymentIntent({
+            id: 'pi_ord_1',
+            status: 'requires_capture',
+          });
+        },
+      );
 
-      await customAdapter.authorizeHold('pi_seq_1', control);
+      await adapter.authorizeHold('pi_ord_1', control);
 
+      expect(control.beforeInvoke).toHaveBeenCalledTimes(1);
+      expect(permitAcquiredBeforeInvoke).toBe(true);
       expect(callLog).toEqual([
         'beforeInvoke:activeCount=1',
         'retrievePaymentIntent:activeCount=1',
       ]);
-      expect(sem.activeCount).toBe(0);
+      expect(stripeService.retrievePaymentIntent).toHaveBeenCalledTimes(1);
+      expect(adapter.semaphore.activeCount).toBe(0);
     });
 
     it('calls control.beforeInvoke() after permit acquisition and immediately before the SDK call in capturePayment', async () => {
       const callLog: string[] = [];
-
-      const sem = new BoundedSemaphore(1, 5, 5000);
-      const customAdapter = new StripePaymentAdapter(stripeService, sem);
+      let permitAcquiredBeforeInvoke = false;
 
       const control: PortInvocationControl = {
         beforeInvoke: jest.fn().mockImplementation(async () => {
-          callLog.push(`beforeInvoke:activeCount=${sem.activeCount}`);
+          permitAcquiredBeforeInvoke = adapter.semaphore.activeCount === 1;
+          callLog.push(`beforeInvoke:activeCount=${adapter.semaphore.activeCount}`);
         }),
       };
 
-      stripeService.capturePaymentIntent.mockImplementation(async () => {
-        callLog.push(`capturePaymentIntent:activeCount=${sem.activeCount}`);
-        return {
-          id: 'pi_seq_2',
-          status: 'succeeded',
-          amount: 5000,
-          currency: 'usd',
-        } as any;
-      });
+      stripeService.capturePaymentIntent.mockImplementation(
+        async (): Promise<Stripe.PaymentIntent> => {
+          callLog.push(`capturePaymentIntent:activeCount=${adapter.semaphore.activeCount}`);
+          return buildMockPaymentIntent({
+            id: 'pi_ord_2',
+            status: 'succeeded',
+          });
+        },
+      );
 
-      await customAdapter.capturePayment('pi_seq_2', 'cap_key', control);
+      await adapter.capturePayment('pi_ord_2', 'cap_key_ord', control);
 
-      expect(callLog).toEqual([
-        'beforeInvoke:activeCount=1',
-        'capturePaymentIntent:activeCount=1',
-      ]);
-      expect(sem.activeCount).toBe(0);
+      expect(control.beforeInvoke).toHaveBeenCalledTimes(1);
+      expect(permitAcquiredBeforeInvoke).toBe(true);
+      expect(callLog).toEqual(['beforeInvoke:activeCount=1', 'capturePaymentIntent:activeCount=1']);
+      expect(stripeService.capturePaymentIntent).toHaveBeenCalledTimes(1);
+      expect(adapter.semaphore.activeCount).toBe(0);
     });
 
     it('calls control.beforeInvoke() after permit acquisition and immediately before the SDK call in voidHold', async () => {
       const callLog: string[] = [];
-
-      const sem = new BoundedSemaphore(1, 5, 5000);
-      const customAdapter = new StripePaymentAdapter(stripeService, sem);
+      let permitAcquiredBeforeInvoke = false;
 
       const control: PortInvocationControl = {
         beforeInvoke: jest.fn().mockImplementation(async () => {
-          callLog.push(`beforeInvoke:activeCount=${sem.activeCount}`);
+          permitAcquiredBeforeInvoke = adapter.semaphore.activeCount === 1;
+          callLog.push(`beforeInvoke:activeCount=${adapter.semaphore.activeCount}`);
         }),
       };
 
-      stripeService.cancelPaymentIntent.mockImplementation(async () => {
-        callLog.push(`cancelPaymentIntent:activeCount=${sem.activeCount}`);
-        return {
-          id: 'pi_seq_3',
-          status: 'canceled',
-        } as any;
-      });
+      stripeService.cancelPaymentIntent.mockImplementation(
+        async (): Promise<Stripe.PaymentIntent> => {
+          callLog.push(`cancelPaymentIntent:activeCount=${adapter.semaphore.activeCount}`);
+          return buildMockPaymentIntent({
+            id: 'pi_ord_3',
+            status: 'canceled',
+          });
+        },
+      );
 
-      await customAdapter.voidHold('pi_seq_3', control);
+      await adapter.voidHold('pi_ord_3', control);
 
-      expect(callLog).toEqual([
-        'beforeInvoke:activeCount=1',
-        'cancelPaymentIntent:activeCount=1',
-      ]);
-      expect(sem.activeCount).toBe(0);
+      expect(control.beforeInvoke).toHaveBeenCalledTimes(1);
+      expect(permitAcquiredBeforeInvoke).toBe(true);
+      expect(callLog).toEqual(['beforeInvoke:activeCount=1', 'cancelPaymentIntent:activeCount=1']);
+      expect(stripeService.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+      expect(adapter.semaphore.activeCount).toBe(0);
     });
 
     it('releases permit and NEVER calls StripeService when control.beforeInvoke() throws in authorizeHold', async () => {
-      const sem = new BoundedSemaphore(1, 5, 5000);
-      const customAdapter = new StripePaymentAdapter(stripeService, sem);
-
       const control: PortInvocationControl = {
-        beforeInvoke: jest.fn().mockRejectedValue(new Error('Ownership lease lost before authorizeHold')),
+        beforeInvoke: jest.fn().mockRejectedValue(new Error('Fencing token check failed')),
       };
 
-      await expect(customAdapter.authorizeHold('pi_loss', control)).rejects.toThrow(
-        'Ownership lease lost before authorizeHold',
+      await expect(adapter.authorizeHold('pi_fence_1', control)).rejects.toThrow(
+        'Fencing token check failed',
       );
 
       expect(stripeService.retrievePaymentIntent).not.toHaveBeenCalled();
-      expect(sem.activeCount).toBe(0);
+      expect(adapter.semaphore.activeCount).toBe(0);
     });
 
     it('releases permit and NEVER calls StripeService when control.beforeInvoke() throws in capturePayment', async () => {
-      const sem = new BoundedSemaphore(1, 5, 5000);
-      const customAdapter = new StripePaymentAdapter(stripeService, sem);
-
       const control: PortInvocationControl = {
-        beforeInvoke: jest.fn().mockRejectedValue(new Error('Ownership lease lost before capturePayment')),
+        beforeInvoke: jest.fn().mockRejectedValue(new Error('Fencing token check failed')),
       };
 
-      await expect(customAdapter.capturePayment('pi_loss', 'cap_key', control)).rejects.toThrow(
-        'Ownership lease lost before capturePayment',
+      await expect(adapter.capturePayment('pi_fence_2', 'cap_fence', control)).rejects.toThrow(
+        'Fencing token check failed',
       );
 
       expect(stripeService.capturePaymentIntent).not.toHaveBeenCalled();
-      expect(sem.activeCount).toBe(0);
+      expect(adapter.semaphore.activeCount).toBe(0);
     });
 
     it('releases permit and NEVER calls StripeService when control.beforeInvoke() throws in voidHold', async () => {
-      const sem = new BoundedSemaphore(1, 5, 5000);
-      const customAdapter = new StripePaymentAdapter(stripeService, sem);
-
       const control: PortInvocationControl = {
-        beforeInvoke: jest.fn().mockRejectedValue(new Error('Ownership lease lost before voidHold')),
+        beforeInvoke: jest.fn().mockRejectedValue(new Error('Fencing token check failed')),
       };
 
-      await expect(customAdapter.voidHold('pi_loss', control)).rejects.toThrow(
-        'Ownership lease lost before voidHold',
+      await expect(adapter.voidHold('pi_fence_3', control)).rejects.toThrow(
+        'Fencing token check failed',
       );
 
       expect(stripeService.cancelPaymentIntent).not.toHaveBeenCalled();
-      expect(sem.activeCount).toBe(0);
+      expect(adapter.semaphore.activeCount).toBe(0);
     });
   });
 
@@ -419,28 +425,27 @@ describe('StripePaymentAdapter', () => {
       expect(sem.activeCount).toBe(1);
 
       // Fill the single waiting slot in queue
-      const queuedCallPromise = customAdapter.authorizeHold(
-        'pi_queued',
-        createControl(),
-      );
+      const queuedCallPromise = customAdapter.authorizeHold('pi_queued', createControl());
       expect(sem.waitingCount).toBe(1);
 
       // Next call exceeds queueLimit (1)
       const controlBlocked = createControl();
-      await expect(
-        customAdapter.authorizeHold('pi_overflow', controlBlocked),
-      ).rejects.toThrow(AdmissionQueueFullException);
+      await expect(customAdapter.authorizeHold('pi_overflow', controlBlocked)).rejects.toThrow(
+        AdmissionQueueFullException,
+      );
 
       expect(controlBlocked.beforeInvoke).not.toHaveBeenCalled();
       expect(stripeService.retrievePaymentIntent).not.toHaveBeenCalled();
 
       // Clean up queued call
-      stripeService.retrievePaymentIntent.mockResolvedValue({
-        id: 'pi_queued',
-        status: 'requires_capture',
-        amount: 1000,
-        currency: 'usd',
-      } as any);
+      stripeService.retrievePaymentIntent.mockResolvedValue(
+        buildMockPaymentIntent({
+          id: 'pi_queued',
+          status: 'requires_capture',
+          amount: 1000,
+          currency: 'usd',
+        }),
+      );
 
       releasePermit1();
       await queuedCallPromise;
@@ -450,34 +455,28 @@ describe('StripePaymentAdapter', () => {
 
     it('rejects with AdmissionTimeoutException without calling beforeInvoke or StripeService when admission times out', async () => {
       jest.useFakeTimers();
-
       // 1 active, 2 queue limit, 1000ms timeout
       const sem = new BoundedSemaphore(1, 2, 1000);
       const customAdapter = new StripePaymentAdapter(stripeService, sem);
 
-      // Occupy active permit
+      // Saturate active slot
       const releasePermit1 = await sem.acquire();
 
       const control = createControl();
       let capturedError: unknown;
-
       const callPromise = customAdapter
         .authorizeHold('pi_timeout', control)
-        .catch((err: unknown) => {
-          capturedError = err;
+        .catch((error: unknown): void => {
+          capturedError = error;
         });
-
       expect(sem.waitingCount).toBe(1);
-
-      // Advance time beyond timeoutMs (1000ms)
       jest.advanceTimersByTime(1000);
-      await Promise.resolve(); // flush microtasks
+      await Promise.resolve();
       await callPromise;
-
       expect(capturedError).toBeInstanceOf(AdmissionTimeoutException);
+
       expect(control.beforeInvoke).not.toHaveBeenCalled();
       expect(stripeService.retrievePaymentIntent).not.toHaveBeenCalled();
-
       expect(sem.waitingCount).toBe(0);
       expect(sem.activeCount).toBe(1);
 
@@ -487,8 +486,17 @@ describe('StripePaymentAdapter', () => {
   });
 
   describe('Module Wiring (StripeModule)', () => {
+    const originalEnv = { ...process.env };
+
+    beforeEach(() => {
+      process.env.STRIPE_SECRET_KEY = 'sk_test_mock_module_key';
+    });
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+    });
+
     it('binds and exports PAYMENT_GATEWAY_PORT to StripePaymentAdapter in StripeModule', async () => {
-      process.env.STRIPE_SECRET_KEY = 'sk_test_fake_key_module_wiring';
       const moduleRef: TestingModule = await Test.createTestingModule({
         imports: [StripeModule],
       }).compile();

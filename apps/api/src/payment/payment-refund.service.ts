@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ForbiddenException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '@/prisma/prisma.service';
 import { StripeService } from '@/common/stripe.service';
@@ -23,6 +24,8 @@ import {
   PublishableEvent,
 } from '@/domain-events';
 import { BookingLifecycleService } from '@/booking-lifecycle/booking-lifecycle.service';
+import { hasStripePaymentIntentId } from '@/payment-fulfillment/stripe-payment-intent-reference';
+import { EnrolledCancellationRefundService } from './enrolled-cancellation-refund.service';
 
 @Injectable()
 export class PaymentRefundService {
@@ -37,6 +40,7 @@ export class PaymentRefundService {
     private readonly refundSettlementService: RefundSettlementService,
     private readonly publisher: BookingEventPublisherService,
     private readonly bookingLifecycleService: BookingLifecycleService,
+    @Optional() private readonly enrolledRefunds?: EnrolledCancellationRefundService,
   ) {}
 
   /**
@@ -95,6 +99,17 @@ export class PaymentRefundService {
         };
       }
 
+      const pendingResponse = {
+        refundId: refund.id,
+        paymentId,
+        amount: dto.amount,
+        currency: payment.currency,
+        status: RefundStatus.REFUND_PENDING,
+        triggerType,
+      };
+      if (!hasStripePaymentIntentId(payment)) {
+        return pendingResponse;
+      }
       let stripeRefund;
       try {
         stripeRefund = await this.stripeService.createRefund(
@@ -170,6 +185,10 @@ export class PaymentRefundService {
         return;
       }
 
+      if (payment.fulfillmentWorkflowId) {
+        if (!this.enrolledRefunds) throw new ConflictException('Refund workflow unavailable');
+        if (await this.enrolledRefunds.handleEvent(payment, event)) return;
+      }
       // Match specific Stripe refunds from the event to our REFUND_PENDING records
       const stripeRefunds = (charge.refunds as Record<string, unknown>)?.data as
         | Array<Record<string, unknown>>
@@ -337,6 +356,17 @@ export class PaymentRefundService {
         };
       }
 
+      const pendingResponse = {
+        refundId: refund.id,
+        paymentId,
+        amount: refundableAmount,
+        currency: payment.currency,
+        status: RefundStatus.REFUND_PENDING,
+        triggerType: RefundTriggerType.SYSTEM_AUTOMATED,
+      };
+      if (!hasStripePaymentIntentId(payment)) {
+        return pendingResponse;
+      }
       let stripeRefund;
       try {
         stripeRefund = await this.stripeService.createRefund(
@@ -451,6 +481,14 @@ export class PaymentRefundService {
       return { refundStatus: 'SUCCEEDED', refundAmount };
     }
 
+    if (!hasStripePaymentIntentId(payment)) {
+      return { refundStatus: RefundStatus.REFUND_PENDING, refundAmount };
+    }
+    if (payment.fulfillmentWorkflowId) {
+      if (!this.enrolledRefunds) throw new ConflictException('Refund workflow unavailable');
+      const settled = await this.enrolledRefunds.dispatch(payment, refund, idempotencyKey);
+      return { refundStatus: settled ? 'SUCCEEDED' : 'REFUND_PENDING', refundAmount };
+    }
     let stripeRefund: { id: string } | null;
     try {
       stripeRefund = await this.createCancellationRefundWithRetries(
@@ -516,6 +554,9 @@ export class PaymentRefundService {
       return;
     }
 
+    if (!hasStripePaymentIntentId(refund.payment)) {
+      return;
+    }
     if (
       !refund.idempotencyKeyCreatedAt ||
       this.isIdempotencyKeyUnsafe(refund.idempotencyKeyCreatedAt)
