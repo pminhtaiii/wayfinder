@@ -1,6 +1,7 @@
 import { ConflictException, HttpStatus, InternalServerErrorException } from '@nestjs/common';
 import * as crypto from 'crypto';
 import type { TransactionEventContext } from '@/domain-events';
+import { writeConfirmation } from './types';
 import type { PaymentMethodService } from '@/payment/payment-method.service';
 import { enforceTransition } from '@/payment/payment-state-machine';
 import type { BookingConfirmation, ConfirmationServices, Confirmation } from './types';
@@ -153,7 +154,7 @@ export async function completeCaptured(
     await services.idempotency.assertOwned(currentOwnership);
 
     let eventContext: TransactionEventContext | undefined;
-    await services.prisma.$transaction(async (tx) => {
+    await writeConfirmation(services, request, async (tx) => {
       eventContext = services.publisher ? services.publisher.createContext(tx) : { tx, events: [] };
       const updateResult = await tx.payment.updateMany({
         where: { id: payment.id, status: 'AUTHORIZED' },
@@ -179,6 +180,12 @@ export async function completeCaptured(
         where: { id: payment.bookingIntentId },
         data: { status: 'CONFIRMED' },
       });
+      if (request.enrolled && payment.fulfillmentWorkflowId) {
+        await tx.fulfillmentWorkflow.update({
+          where: { id: payment.fulfillmentWorkflowId, currentPaymentId: payment.id },
+          data: { state: 'COMPLETED', currentCheckpoint: 'completed', nextReconcileAt: null },
+        });
+      }
 
       const pnr = rawOrder.bookingReference || rawOrder.booking_reference || '';
       await services.bookingLifecycleService.confirmBooking(

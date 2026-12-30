@@ -541,6 +541,19 @@ describe('PaymentFulfillmentSaga', () => {
       expect(mockFulfillmentGateway.createOrder).not.toHaveBeenCalled();
     });
 
+    it('refuses a reservation before any booking or payment dispatch', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValueOnce({
+        ...basePayment,
+        bookingIntent: baseBookingIntent,
+        stripePaymentIntentId: null,
+        status: 'RESERVED',
+      });
+      await expect(saga.confirmPayment(dto, idempotencyKey, userId)).rejects.toThrow(
+        'Payment is awaiting provider confirmation',
+      );
+      expect(mockPaymentGateway.authorizeHold).not.toHaveBeenCalled();
+    });
+
     it('throws ForbiddenException if payment does not belong to the user', async () => {
       mockPrisma.payment.findUnique.mockResolvedValueOnce({
         ...basePayment,
@@ -2000,6 +2013,16 @@ describe('PaymentFulfillmentSaga', () => {
       requestHash: 'hash-123',
       lockedAt: new Date('2026-09-16T12:00:00Z'),
     };
+
+    it('does not recover an unbound payment reservation', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValueOnce({
+        ...basePayment,
+        status: 'RESERVED',
+        stripePaymentIntentId: null,
+      });
+      await saga.handleBackgroundError(paymentId, idempotencyKey, userId, ownership, new Error('late'));
+      expect(mockPaymentGateway.authorizeHold).not.toHaveBeenCalled();
+    });
 
     it('returns early if payment is already in terminal state', async () => {
       mockPrisma.payment.findUnique.mockResolvedValueOnce({

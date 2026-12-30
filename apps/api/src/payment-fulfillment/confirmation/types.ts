@@ -1,5 +1,6 @@
 import { ConflictException, Logger } from '@nestjs/common';
 import type { Payment, Prisma } from '@prisma/client';
+import type { EnrolledConfirmation } from './enrolled';
 import type {
   PaymentIdempotencyService,
   SagaOwnership,
@@ -22,13 +23,14 @@ export type ConfirmationServices = {
 };
 
 export type Confirmation = {
-  payment: Payment;
+  payment: Payment & { stripePaymentIntentId: string };
   userId: string;
   ownership: SagaOwnership;
   control: PortInvocationControl;
 };
 
 export type BookingConfirmation = Confirmation & {
+  enrolled?: EnrolledConfirmation;
   payment: BoundPayment;
   bookingId: string;
 };
@@ -37,7 +39,16 @@ export type BoundPayment = Prisma.PaymentGetPayload<{
   include: {
     ancillarySelection: { include: { seatSelections: true; baggageSelections: true } };
   };
-}>;
+}> & { stripePaymentIntentId: string };
+
+export async function writeConfirmation(
+  services: ConfirmationServices,
+  request: BookingConfirmation,
+  action: (tx: Prisma.TransactionClient) => Promise<void>,
+) {
+  if (request.enrolled) return request.enrolled.write(action);
+  return services.prisma.$transaction(action);
+}
 
 export function isOwnershipLost(error: unknown): boolean {
   return error instanceof ConflictException && error.message.includes('ownership');
