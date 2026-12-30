@@ -1,4 +1,6 @@
+import { hasStripePaymentIntentId } from '@/payment-fulfillment/stripe-payment-intent-reference';
 import {
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -247,6 +249,10 @@ export class PaymentFulfillmentSaga {
         if (requestedBooking && requestedBooking.userId !== userId) {
           throw new ForbiddenException('You do not own this booking');
         }
+      }
+
+      if (!hasStripePaymentIntentId(payment)) {
+        throw new ConflictException('Payment intent is not ready');
       }
 
       const flightSnapshot = this.flightSearchPort.normalizeStoredFlightSnapshot(

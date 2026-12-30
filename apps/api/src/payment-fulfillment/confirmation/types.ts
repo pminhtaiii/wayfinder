@@ -22,7 +22,7 @@ export type ConfirmationServices = {
 };
 
 export type Confirmation = {
-  payment: Payment;
+  payment: Payment & { stripePaymentIntentId: string };
   userId: string;
   ownership: SagaOwnership;
   control: PortInvocationControl;
@@ -37,7 +37,7 @@ export type BoundPayment = Prisma.PaymentGetPayload<{
   include: {
     ancillarySelection: { include: { seatSelections: true; baggageSelections: true } };
   };
-}>;
+}> & { stripePaymentIntentId: string };
 
 export function isOwnershipLost(error: unknown): boolean {
   return error instanceof ConflictException && error.message.includes('ownership');

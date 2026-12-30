@@ -1,3 +1,4 @@
+import { hasStripePaymentIntentId } from '@/payment-fulfillment/stripe-payment-intent-reference';
 import { HttpStatus } from '@nestjs/common';
 import type { SagaOwnership } from '@/idempotency/payment-idempotency.service';
 import type { PortInvocationControl, AuthorizeHoldOutcome } from '../ports';
@@ -42,6 +43,7 @@ export async function recoverBackground(
 
     if (
       !payment ||
+      !hasStripePaymentIntentId(payment) ||
       payment.status === 'SUCCEEDED' ||
       payment.status === 'CANCELLED' ||
       payment.status === 'FAILED' ||
