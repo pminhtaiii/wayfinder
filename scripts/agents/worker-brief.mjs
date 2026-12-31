@@ -8,11 +8,26 @@ function required(value) {
   return value.trim();
 }
 
+// Keep wrapped paragraphs together, with each ticket label and checklist item on its own line.
+function unfold(text) {
+  const lines = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!lines.at(-1) || !line.trim() || /^(?:#+ |\*\*[^*]+:\*\*|- \[[ xX]\]|Run `)/.test(line)) {
+      lines.push(line.trimEnd());
+    } else {
+      lines[lines.length - 1] += ' ' + line.trim();
+    }
+  }
+  return lines.join('\n');
+}
+
 function brief(ticket, ledger, feature, assignment) {
   const unfinished = ticket.blockers.filter(
     (id) => ledger.tickets.find((item) => item.id === id).status !== 'done',
   );
-  const [details, ownership] = ticket.body.split(/^## Ownership and verification[ \t]*\r?$/m);
+  const [details, ownership] = ticket.body
+    .split(/^## Ownership and verification[ \t]*\r?$/m)
+    .map(unfold);
   const heading = required(details.match(/^# (\d+: .+)$/m)?.[1]);
   if (!heading.startsWith(ticket.id + ': ') || !ownership)
     throw new BriefError('Invalid ticket heading or ownership section.');
