@@ -13,7 +13,7 @@ Check [input readiness](context/workflow.md#input-readiness) before switching br
 ## Project rules
 
 - Preserve the user's working tree and keep maintenance separate from feature acceptance. Never publish, merge or deploy without authorization. Local tasks finish with local verification and an honest handoff.
-- Coordinate implementation through workers with explicit paths, dependencies and acceptance criteria. Use [active tasks](context/active_task.md) for shared ownership. Keep raw evidence in the managed session. Never put credentials or traveler data in artifacts.
+- Coordinate implementation through workers with explicit paths, dependencies and acceptance criteria. Use [the assignment registry](context/workflow.md#active-task-handoff) for shared ownership. Keep raw evidence in the managed session. Never put credentials or traveler data in artifacts.
 - Follow [code standards](context/code-standards.md) and [library guidance](context/library-docs.md). Check the installed Next.js version and relevant bundled guide before frontend changes. If `dist/docs` is absent, use the installed README and the project's existing App Router patterns.
 - Use PowerShell on Windows. Prefer focused patches, inspect the diff and use the pinned workspace tools. Keep the canonical skills under `.agents/skills`. Run `pnpm sync:skills` to link Claude locally.
 - Run [focused tests locally](context/testing.md#contributor-workflow-checks). List required long suites in the PR and use CI for them. Report missing or pending results explicitly. Protect existing E2E assertions, fixtures and runners. Get explicit approval before modifying them. Add independent tests freely. Keep external booking and payment effects disabled during verification.

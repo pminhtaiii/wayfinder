@@ -40,14 +40,40 @@ test('assignment derives a UC brief and flags missing planning artifacts without
 
 test('handoff derives canonical counts and workflow pointers from source docs', async t => {
   const current = await fixture(t);
+  await writeFile(join(current.root, 'specs/feature/verification.md'), '# Evidence\n');
   const result = run(current, ['handoff', '--tasks', 'specs/feature/tasks.md']);
   assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /active-feature\.md/);
+  assert.match(result.stdout, /context\/verification\.md/);
   assert.match(result.stdout, /Canonical tasks: 1 checked; 6 open; 7 total/);
   assert.match(result.stdout, /First unchecked candidate \(not authorization\): - \[ \] T002/);
   assert.match(result.stdout, /specs\/feature\/verification\.md/);
   assert.match(result.stdout, /Step 2: Converge -> Step 3: Dual-Axis Code Review -> Step 4:/);
   assert.doesNotMatch(result.stdout, /T099/);
   assert.doesNotMatch(result.stdout, /Stale summary says/);
+});
+
+test('handoff lists only verification records beside the selected ledger, including standalone phase records', async t => {
+  const current = await fixture(t);
+  const feature = join(current.root, 'specs/feature');
+  const records = () => {
+    const result = run(current, ['handoff', '--tasks', 'specs/feature/tasks.md']);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.split('\n').filter(line => line.startsWith('Feature verification record: '));
+  };
+  await mkdir(join(feature, 'slice-7-verification.md'));
+  await writeFile(join(feature, 'verification.md.bak'), '');
+  await writeFile(join(current.root, 'specs/verification.md'), '');
+  assert.deepEqual(records(), []);
+  await writeFile(join(feature, 'verification-phase2.md'), '');
+  assert.deepEqual(records(), ['Feature verification record: specs/feature/verification-phase2.md']);
+  await rm(join(feature, 'verification-phase2.md'));
+  await writeFile(join(feature, 'verification.md'), '');
+  await writeFile(join(feature, 'slice-6-2-verification.md'), '');
+  assert.deepEqual(records(), [
+    'Feature verification record: specs/feature/verification.md',
+    'Feature verification record: specs/feature/slice-6-2-verification.md',
+  ]);
 });
 
 test('resume reports checkout, ledger frontier, evidence pointers and worker state without writes or granting work', async t => {
