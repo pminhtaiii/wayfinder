@@ -69,7 +69,7 @@ Keep briefs, drafts, logs and snapshots in the returned `.agent-work/<date>/<id>
 
 ### Task briefs and handoffs
 
-Give each worker one task ID, approved sources and decisions, intended change, exact paths, exclusions, prerequisites, acceptance examples, commands and evidence location. Use the relevant source brief:
+Give each worker one task ID, approved sources and decisions, intended change, exact paths, exclusions, prerequisites, acceptance examples, commands and evidence location. For a short read-only brief, run `node scripts/agents/worker-brief.mjs --ticket specs/<feature>/tickets/NN-slug.md`. Confirm authorization and path ownership separately. Use the full assignment command below when the brief is too large.
 
 ```powershell
 pnpm agent:context assignment --ticket specs/<feature>/tickets/NN-slug.md
@@ -77,6 +77,8 @@ pnpm agent:context task --tasks specs/<feature>/tasks.md --task T001
 ```
 
 Require an early checkpoint with a runnable check, proposed edit or blocker. Workers update shared state at meaningful milestones and message the coordinator at the checkpoint, on a blocker and at final handoff. Agree on scope changes before extending ownership with `active-task.mjs update --add-owned-path <path> --reason <why>`. Workers report gaps without changing acceptance criteria.
+
+For tracked TypeScript, TSX and MJS files, start with `pnpm agent:context outline <path>` and read a declaration with `pnpm agent:context symbol <path> <name>`. Qualify methods as `Class.method`. Follow the continuation instructions for long results. For [focused checks](../docs/agents/orchestration-tools.md#focused-verification-receipts), add `--compact` before `--` on run or verify to see status and evidence paths. Consult the retained log for omitted output.
 
 Require [verify-task](../.agents/skills/verify-task/SKILL.md) before worker handoff. For each criterion, report expected and observed behavior, changed paths, commands, exit codes, skipped checks and evidence pointers. Record the result with `active-task.mjs handoff`.
 
