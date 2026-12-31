@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -30,6 +30,20 @@ function fixture(t) {
   }
   return { root, track, run };
 }
+
+test('documented source commands bypass package banners and preserve a full 4096-byte symbol', t => {
+  const command = 'node scripts/agents/agent-context.mjs';
+  for (const path of ['context/workflow.md', 'specs/035-agent-context-efficiency/tickets/01-source.md']) {
+    const guide = readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+    assert.ok(guide.includes(command + ' outline <path>'), path);
+    assert.ok(guide.includes(command + ' symbol <path> <name>'), path);
+  }
+
+  const { track, run } = fixture(t);
+  const source = 'function full() {'.padEnd(4095, ' ') + '}';
+  track('full.ts', noise + source);
+  assert.deepEqual(run(0, 'symbol', 'full.ts', 'full'), { stdout: source, stderr: '' });
+});
 
 test('outline lists top-level declarations and methods in source order with inclusive ranges', t => {
   const { track, run } = fixture(t);

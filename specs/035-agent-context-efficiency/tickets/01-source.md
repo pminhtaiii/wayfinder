@@ -1,6 +1,6 @@
 # 01: Read a source outline or one declaration
 
-**What to build:** A worker can use `pnpm agent:context outline <path>` and `pnpm agent:context symbol <path> <name>` to locate and read code without dumping the file.
+**What to build:** A worker can use `node scripts/agents/agent-context.mjs outline <path>` and `node scripts/agents/agent-context.mjs symbol <path> <name>` to locate and read code without dumping the file.
 
 **Blocked by:** None (can start immediately)
 
