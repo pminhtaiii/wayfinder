@@ -70,7 +70,7 @@ Independent US2 test: A10-A15 plus US2 portions of A09/A18/A21 after US1. Use vi
 - [ ] T047 [P] [US3] Add guarded isolated provider auth/mapping/webhook/expiry/discovery/cancellation contracts in apps/api/test/fulfillment-provider-contract.e2e-spec.ts.
 - [ ] T048 [US3] Add sandbox-only config and exclude it from ordinary discovery in apps/api/test/jest-fulfillment-sandbox.json and apps/api/jest-integration.json; update specs/030-fulfillment-recovery-acceptance/quickstart.md.
 - [ ] T049 [P] [US3] Add A20 real >=130-second create timeout check in apps/api/test/fulfillment-provider-timeout.e2e-spec.ts and apps/api/test/jest-fulfillment-timeout.json with >=180000-ms test/service budget.
-- [x] T050 [US3] Partition long timeout discovery and wire route-contract/controlled lanes in apps/api/jest-integration.json, apps/api/package.json, apps/web/package.json and apps/web/scripts/run-playwright.mjs.
+- [x] T050 [US3] Partition long timeout discovery with apps/api/test/jest-fulfillment-controlled.json and apps/api/test/jest-fulfillment-timeout.json. Wire route-contract and controlled lanes in .github/workflows/end-to-end.yml.
 - [x] T051 [P] [US3] Add omission/zero-scenario/skip/infrastructure/redaction gate contract checks in tests/ci/fulfillment-acceptance.contract.test.mjs.
 - [ ] T052 [US3] Implement service-owning controlled runner, required variant manifest checks, A20 lane and separate manual/nightly sandbox job in scripts/ci/run-fulfillment-acceptance.mjs and .github/workflows/ci.yml; preserve ci-status aggregation and relevant path triggers.
 

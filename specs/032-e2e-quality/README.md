@@ -16,4 +16,4 @@ The [hosted run at da283a6d](https://github.com/pminhtaiii/wayfinder/actions/run
 
 ## Release evidence
 
-Keep #404 and #392 open until both A01 faults fail at their intended assertions and a restored full controlled run passes. See the [browser procedure](../../apps/web/tests/financial-mutations.md).
+For #404, the [browser checks](../../apps/web/tests/financial-mutations.md) detected both deliberate faults and passed again on the clean build. The [full controlled run](https://github.com/pminhtaiii/wayfinder/actions/runs/52937190177) passed all five jobs. Require a passing full run on the final revision before closing #392. Repository-wide merge checks remain separate.
