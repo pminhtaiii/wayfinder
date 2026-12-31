@@ -157,3 +157,19 @@ test('accepts exactly 4096 UTF-8 bytes and redirects larger briefs to full assig
   put(ticket, body.replace('Count rows.', 'Count rows.' + fill + 'x'));
   assert.ok(run(ticket, false).includes('pnpm agent:context assignment --ticket ' + ticket));
 });
+
+test('keeps wrapped objectives, checklist qualifiers and owned paths', (t) => {
+  const { put, run } = fixture(t);
+  put(
+    ticket,
+    body
+      .replace('Count rows.', 'Count rows\nfrom local files.')
+      .replace('Show totals', 'Retain logs\n  only for synthetic fixtures.')
+      .replace('and tests/report.mjs.', 'and\n  tests/report.mjs.')
+      .replaceAll('\n', '\r\n'),
+  );
+  const brief = run();
+  assert.match(brief, /- \[ \] Retain logs\s+only for synthetic fixtures\./);
+  assert.match(brief, /Count rows\s+from local files\./);
+  assert.match(brief, /src\/report\.mjs and\s+tests\/report\.mjs/);
+});
