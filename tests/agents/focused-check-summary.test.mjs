@@ -83,8 +83,10 @@ test('an interrupted gate reports incomplete even when the OS supplies a termina
 test('failed verification stays compact for changed inputs and altered logs', async t => {
   const root = await fixture(t);
   const run = invoke(root, 'run');
-  await writeFile(join(root, 'input.txt'), 'modified');
+  await rm(join(root, 'input.txt'));
   const rejected = { status: 'INCOMPLETE', outcome: 'failed', exitCode: null, log: run.log, outputOmitted: true };
+  assert.deepEqual(invoke(root, 'verify', noisy, 1), rejected);
+  await writeFile(join(root, 'input.txt'), 'modified');
   assert.deepEqual(invoke(root, 'verify', noisy, 1), rejected);
   await writeFile(join(root, 'input.txt'), input);
   await writeFile(join(root, run.log), 'altered');
@@ -114,4 +116,15 @@ test('compact parsing and path errors omit even oversized diagnostic details', (
       outputOmitted: true,
     });
   }
+});
+
+test('a child --compact argument leaves the default focused-check report intact', async t => {
+  const root = await fixture(t);
+  const args = [cli, 'run', '--root', root, '--receipt', receipt, '--input', 'input.txt', '--', ...noisy, '--compact'];
+  const result = spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.receipt, receipt);
+  assert.equal(report.gate.exitCode, 0);
+  assert.equal(JSON.parse(await readFile(join(root, receipt), 'utf8')).command.at(-1), '--compact');
 });

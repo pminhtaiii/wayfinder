@@ -226,15 +226,14 @@ export async function focusedCheck(args) {
   const logRelative = `${receiptPath}.log`;
   const logPath = await artifactPath(repo.root, logRelative, { create: state.mode === 'run' });
   if (state.inputs.includes(receiptPath) || state.inputs.includes(logRelative)) throw new Error('Receipt and output log cannot be declared inputs.');
-  const inputHashes = await fingerprints(repo.root, state.inputs);
-  if (state.mode === 'verify') {
-    try {
-      return await verifyReceipt(state, repo, inputHashes, outputPath);
-    } catch (error) {
-      if (!state.compact) throw error;
-      const stat = await lstat(logPath).catch(() => null);
-      return { status: 'INCOMPLETE', outcome: 'failed', log: stat?.isFile() ? logRelative : undefined };
-    }
+  let inputHashes;
+  try {
+    inputHashes = await fingerprints(repo.root, state.inputs);
+    if (state.mode === 'verify') return await verifyReceipt(state, repo, inputHashes, outputPath);
+  } catch (error) {
+    if (!state.compact || state.mode !== 'verify') throw error;
+    const stat = await lstat(logPath).catch(() => null);
+    return { status: 'INCOMPLETE', outcome: 'failed', log: stat?.isFile() ? logRelative : undefined };
   }
   for (const path of [outputPath, logPath]) {
     try {
