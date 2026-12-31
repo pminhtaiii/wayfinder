@@ -12,7 +12,8 @@ Start with the [workflow pipeline](workflow.md#workflow-pipeline) for a change. 
 | Coordinate several tickets | [Agent coordination](workflow.md#agent-coordination) and [local campaigns](workflow.md#local-campaigns) |
 | Prepare a requested PR | [Branch conventions](../docs/agents/pr-conventions.md) and [publication](../docs/agents/pr-workflow.md) |
 | Define or review feature scope | [Planning](planning.md) and [planning review](planning.md#planning-review) |
-| Edit code or configure integrations | [Standards](code-standards.md) and [libraries](library-docs.md) |
+| Edit code | [Shared standards](code-standards.md) · [Backend standards](standards-backend.md), [Web standards](standards-web.md), [Integration standards](standards-integrations.md) |
+| Use a library | [Library guide](library-docs.md) · [Backend and storage](libraries-backend.md), [Flight and payment providers](libraries-providers.md), [Web and shared schemas](libraries-web.md), [Agent libraries](libraries-agent.md), [Security verification](libraries-security.md) |
 | Find the rules a change must preserve | [Invariants](invariants.md) |
 | Decide what evidence is sufficient | [Verification](verification.md) |
 | Run a suite or find a coverage gap | [Testing](testing.md) |

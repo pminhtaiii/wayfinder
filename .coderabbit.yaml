@@ -16,3 +16,5 @@ knowledge_base:
     filePatterns:
       - files: context/code-standards.md
         applyTo: '**/*.{ts,tsx,py,mjs}'
+      - files: context/standards-*.md
+        applyTo: '**/*.{ts,tsx,py,mjs}'
