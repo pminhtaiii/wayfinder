@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { atomicWrite, git, repository } from './agent-store.mjs';
 import { capture } from './factory-state-checks.mjs';
 import { runGate } from './workflow-gate.mjs';
+import { compactSummary } from './focused-check-summary.mjs';
 
-const usage = 'Usage: focused-check.mjs <run|verify> --root <checkout> --receipt <.agent-work/session/check.json> --input <path>... -- <command> [args...]';
+const usage = 'Usage: focused-check.mjs <run|verify> [--compact] --root <checkout> --receipt <.agent-work/session/check.json> --input <path>... -- <command> [args...]';
 const hashPattern = /^[a-f0-9]{64}$/;
 const digest = value => createHash('sha256').update(value).digest('hex');
 
@@ -19,6 +20,11 @@ function parse(args) {
   const values = { inputs: [] };
   for (let index = 0; index < options.length;) {
     const name = options[index].startsWith('--') ? options[index].slice(2) : '';
+    if (name === 'compact' && !values.compact) {
+      values.compact = true;
+      index++;
+      continue;
+    }
     const value = options[index + 1];
     if (!['root', 'receipt', 'input'].includes(name) || !value || value.startsWith('--')) throw new Error(usage);
     if (name === 'input') values.inputs.push(value);
@@ -27,7 +33,7 @@ function parse(args) {
     index += 2;
   }
   if (!values.inputs.length || !values.receipt || !command.length || !command[0]) throw new Error(usage);
-  return { mode, root: resolve(values.root ?? process.cwd()), receipt: values.receipt, inputs: values.inputs, command };
+  return { mode, compact: values.compact, root: resolve(values.root ?? process.cwd()), receipt: values.receipt, inputs: values.inputs, command };
 }
 
 function relativePath(path) {
@@ -136,7 +142,14 @@ async function executeRun(state, repo, inputHashes, outputPath, logPath) {
   await atomicWrite(outputPath, `${JSON.stringify(fingerprintReceipt(base), null, 2)}\n`, { exclusive: true });
   let gate, failure;
   try {
-    gate = await runGate({ name: 'focused-check', command: state.command[0], args: state.command.slice(1), cwd: repo.root, logPath });
+    gate = await runGate({
+      name: 'focused-check',
+      command: state.command[0],
+      args: state.command.slice(1),
+      cwd: repo.root,
+      logPath,
+      report: state.compact ? () => {} : undefined,
+    });
   } catch (error) {
     gate = error.gate ?? { status: 'failed', exitCode: null, signal: null, log: logPath, summary: error.message.slice(0, 1000) };
     failure = error.message;
@@ -214,7 +227,15 @@ export async function focusedCheck(args) {
   const logPath = await artifactPath(repo.root, logRelative, { create: state.mode === 'run' });
   if (state.inputs.includes(receiptPath) || state.inputs.includes(logRelative)) throw new Error('Receipt and output log cannot be declared inputs.');
   const inputHashes = await fingerprints(repo.root, state.inputs);
-  if (state.mode === 'verify') return verifyReceipt(state, repo, inputHashes, outputPath);
+  if (state.mode === 'verify') {
+    try {
+      return await verifyReceipt(state, repo, inputHashes, outputPath);
+    } catch (error) {
+      if (!state.compact) throw error;
+      const stat = await lstat(logPath).catch(() => null);
+      return { status: 'INCOMPLETE', outcome: 'failed', log: stat?.isFile() ? logRelative : undefined };
+    }
+  }
   for (const path of [outputPath, logPath]) {
     try {
       await lstat(path);
@@ -227,13 +248,16 @@ export async function focusedCheck(args) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  focusedCheck(process.argv.slice(2))
+  const args = process.argv.slice(2);
+  const flag = args.indexOf('--compact');
+  const compact = flag >= 0 && (!args.includes('--') || flag < args.indexOf('--'));
+  focusedCheck(args)
     .then(result => {
-      console.log(JSON.stringify(result, null, 2));
+      console.log(compact ? compactSummary(result) : JSON.stringify(result, null, 2));
       if (result.outcome === 'failed') process.exitCode = 1;
     })
     .catch(error => {
-      console.error(error.message);
+      console.error(compact ? compactSummary() : error.message);
       process.exitCode = 1;
     });
 }
