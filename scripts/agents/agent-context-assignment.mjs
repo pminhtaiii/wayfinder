@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 import { checkout, fail, headings, markdownLines, normalizedRepoPath, parseTasks, readOptionalText, repoFile } from './agent-context-common.mjs';
 
@@ -95,17 +95,20 @@ export async function handoff(root, tasksInput) {
   const workflowText = await readOptionalText(root, 'context/workflow.md');
   const workflowSource = workflowText ? markdownLines(workflowText) : null;
   const gates = workflowSource ? headings(workflowSource.lines, workflowSource.visible).filter(heading => /^Step [234]:/.test(heading.title)) : [];
-  const evidence = normalizedRepoPath(root, resolve(dirname(tasksFile), 'verification.md'));
+  const directory = dirname(tasksFile);
+  const records = (await readdir(directory, { withFileTypes: true }))
+    .filter(entry => entry.isFile() && /^(?:verification(?:-phase\d+)?|slice-\d+(?:-\d+)*-verification)\.md$/.test(entry.name))
+    .map(entry => entry.name)
+    .sort((a, b) => Number(b === 'verification.md') - Number(a === 'verification.md') || a.localeCompare(b, 'en', { numeric: true }));
 
   process.stdout.write(`Checkout: ${current.root}\nBranch: ${current.branch ?? '(detached)'}\nHEAD: ${current.head}\n`);
   process.stdout.write(`Tasks: ${normalizedRepoPath(root, tasksFile)}\nCanonical tasks: ${checked} checked; ${open} open; ${parsed.tasks.length} total\n`);
   process.stdout.write(candidate ? `First unchecked candidate (not authorization): ${candidate.line}\n` : 'First unchecked candidate: none\n');
   process.stdout.write('Workflow pointers: context/verification.md (evidence criteria), context/workflow.md (sequence), context/testing.md (verification gates)\n');
-  const record = await repoFile(root, evidence, 'verification record', true);
-  const info = await stat(record).catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-  });
-  if (info?.isFile()) process.stdout.write(`Feature verification record: ${evidence}\n`);
+  for (const name of records) {
+    const evidence = normalizedRepoPath(root, resolve(directory, name));
+    process.stdout.write(`Feature verification record: ${evidence}\n`);
+  }
   if (gates.length > 0) {
     process.stdout.write(`Next workflow stages (reference only): ${gates.map(heading => heading.title).join(' -> ')}\n`);
   } else {

@@ -2,6 +2,8 @@
 
 Use this page to decide what a test can prove. For commands, prerequisites and CI job selection, see [Testing](testing.md). For rules that must survive a change, see [Invariants](invariants.md).
 
+For a legacy feature, run `pnpm agent:context handoff --tasks specs/<feature>/tasks.md` to list the overview (`verification.md`), numbered phase records (`verification-phase2.md`) and slice records (`slice-6-2-verification.md`) beside the ledger. Check each record’s scope and commit before relying on its results.
+
 ## Start with the claim
 
 Write one observable outcome for each acceptance criterion. Name the actor, initial state, action and expected result. Include what must remain unchanged on failure. Choose the smallest check that can observe the outcome, then add a broader check when the claim crosses a dependency that the first check replaces.
