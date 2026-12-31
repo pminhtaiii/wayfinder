@@ -23,10 +23,10 @@ Read [PR conventions](pr-conventions.md). Run `node scripts/agents/pr-workflow.m
 Prepare a scoped commit and an accurate body with Summary, Evidence and Merge Danger. Check the origin and current branch.
 
 ```powershell
-node scripts/agents/pr-workflow.mjs publish --base main --body-file <file> --summary "<action summary>"
+node scripts/agents/pr-workflow.mjs publish --base main --body-file <file> --summary "<action summary>" --mode push-only --reason "Focused checks recorded in the PR. Run the listed full suites in CI."
 ```
 
-Automatic selection runs local gates for runtime or mixed changes. Documentation and contributor helpers may defer checks to CI. Use `--mode full` to run local gates explicitly. An authorized CI-first publication may use `--mode push-only --reason "<rationale>"`. Record skipped checks as pending until matching CI evidence arrives.
+For an authorized PR, use the command above after focused local checks. This skips local publication gates, so include the actual local commands and outcomes in Evidence. List each [required long suite and CI job](../../context/testing.md#contributor-workflow-checks) and any coverage gaps. Omitting the mode can start the full local suite for mixed changes. Reserve `--mode full` for requested full local verification. Confirm jobs ran on the published SHA before reporting a pass. A skipped or missing job leaves required evidence open.
 
 ## Optional CodeRabbit requests
 

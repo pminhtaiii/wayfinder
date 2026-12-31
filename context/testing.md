@@ -6,7 +6,19 @@ Comprehensive instructions for writing, running, and verifying tests across the 
 
 ## Contributor workflow checks
 
-Use `node --test tests/agents/contributor-walkthrough.test.mjs` for the disposable checkout walkthrough. Run `pnpm test:contributors` for agent and CI contracts, `node --test tests/security/sast-runner.test.mjs` for SAST comparison behavior, and `node scripts/ci/check-context.mjs` for navigation. Keep remote publication mocked. These checks cannot prove hosted enforcement, browser behavior or fulfillment. Use the affected application suites below for product changes.
+Run focused tests for the changed behavior locally, including refusal cases. Keep local evidence for each criterion. For an authorized PR, list applicable long suites in Evidence and let GitHub Actions run them once on the published head. Workers and the merger should avoid duplicate full runs. Use the following job names to check coverage.
+
+| Change | Long checks in CI | Workflow and jobs |
+| --- | --- | --- |
+| Agent tooling, workflows or instructions | Full agent and CI contracts via `pnpm run test:contributors`, static checks and repository policy | [Contributor checks](../.github/workflows/contributor-checks.yml) runs `contributor-tooling-tests`, `static-lint`, `static-types` and `repository-policy` |
+| API or shared types | Shared tests, API unit and integration tests | [Pull Request CI](../.github/workflows/runtime-checks.yml) selects `api-gate`, `api-unit-tests` and `api-e2e-tests` |
+| Frontend | Compatibility, characterization, type checks and production build | Pull Request CI selects `web-gate` and `web-build` |
+| Python agent | Full pytest coverage including Redis integration | Pull Request CI selects `agent-gate` and `agent-tests` |
+| Cross-service journeys | Browser, integration, chat and fulfillment suites | [End-to-end run](../.github/workflows/end-to-end.yml) uses `e2e-policy` to select `e2e-core`, `e2e-integration`, `e2e-chat-system` and `e2e-fulfillment` |
+
+Check actual job selection and commit identity. Record failed, timed-out, skipped or missing required jobs as outstanding. Reproduce failures with the smallest relevant check. Run a full suite locally when explicitly requested or when required coverage has no CI equivalent. For local-only work, report outstanding checks without pushing.
+
+Use `node --test tests/agents/contributor-walkthrough.test.mjs` for the disposable checkout walkthrough. Use `node --test tests/security/sast-runner.test.mjs` for SAST comparison behavior, and `node scripts/ci/check-context.mjs` for navigation. Keep remote publication mocked. These checks cannot prove hosted enforcement, browser behavior or fulfillment. Use the affected application suites below for product changes.
 
 ## E2E Testing Instructions
 
@@ -86,7 +98,7 @@ When the task involves writing, running, or verifying E2E tests:
 
 ## Pre-PR Local Gate Validation Matrix
 
-Always verify the change-aware service chains locally before opening or updating PRs:
+Use this matrix to reproduce a specific CI failure or run explicitly requested local checks. For routine PRs, follow the [CI job map](#contributor-workflow-checks).
 
 - **Static Contract**: `node --test tests/ci/ci-workflow.contract.test.mjs`
 - **API Gate**: `pnpm exec eslint "apps/api/**/*.ts" "packages/shared/**/*.ts" --max-warnings 0` && `pnpm --filter @shared/types test` && `pnpm --filter @api/backend exec tsc -p tsconfig.json --noEmit`
@@ -94,7 +106,7 @@ Always verify the change-aware service chains locally before opening or updating
 - **Web Gate & Build**: `pnpm --filter @web/frontend lint` && `pnpm --filter @web/frontend typecheck` && `pnpm --filter @web/frontend build`
 - **Agent Gate & Tests**: `$env:UV_CACHE_DIR = "c:\Booking Systems\.uv-cache"`; `uv run --package agent ruff check apps/agent` && `uv run --package agent ruff format --check apps/agent`; with `$env:PYTHONPATH = "$PWD/tests/ci/python;$PWD/apps/agent/src"` run `uv run --package agent pytest apps/agent/tests -m "not redis_integration"`
 - **Windows agent timing gate**: If the guarded non-Redis suite repeatedly fails only SC-004 wall-time measurements while its isolated benchmark passes, verify the Python network guard and run the full suite once with `ABOVE_NORMAL_PRIORITY_CLASS` applied only to the Python process executing pytest; restore that process's previous class in `finally`. Keep the suite, sample counts, percentiles, and ceilings unchanged; do not use realtime or machine-wide priority changes. This is a host-specific measured timing mitigation, not a proven scanner regression. The T066 launcher and evidence are in the local verification plan.
-- **Branch Protection Requirement**: Only require `ci-status` on branch protection rules for `development`.
+- Check the actual required jobs on the PR targeting `main`. A passing aggregate alone does not establish that every listed suite ran.
 
 ---
 

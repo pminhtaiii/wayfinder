@@ -35,7 +35,7 @@ Inspect the combined diff, run [affected checks](testing.md) and [refresh contex
 When the user requests a PR, continue after local handoff without asking again. For local-only work, stop at handoff.
 
 1. Follow the [PR feedback loop](../.agents/skills/pr-feedback-loop/SKILL.md). Run [preflight](../docs/agents/pr-workflow.md#branch-and-size) and confirm the repository, feature branch, clean working tree and intended commit.
-2. [Publish a draft](../docs/agents/pr-workflow.md#publish-a-draft) against `main` with the changes, test results, skipped checks and risks. If the branch already has an open PR, confirm its identity and update it instead of opening a duplicate.
+2. List focused local results and the [required long suites and jobs](testing.md#contributor-workflow-checks) in the PR. [Publish a draft](../docs/agents/pr-workflow.md#publish-a-draft) against `main` with `--mode push-only --reason "<why CI covers the long suites>"`. Include skipped checks and risks. If the branch already has an open PR, confirm its identity and update it instead of opening a duplicate.
 3. Check the live PR base and head SHA against the intended branch and commit. Return the GitHub link, draft status, current checks and remaining blockers. Report any mismatch before claiming publication is complete.
 
 Bot review, marking ready, merging, closing issues and deploying each require separate authorization.

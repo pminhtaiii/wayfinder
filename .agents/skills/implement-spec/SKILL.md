@@ -59,8 +59,8 @@ Verify the recorded base, source snapshot and worker handoff. Integrate changes 
 
 Run the [integrated review](../../../context/workflow.md#integrated-review) once for all selected tickets after combined verification. Supply the recorded base, spec, decisions and ticket paths to [code-review](../code-review/SKILL.md). Keep unresolved findings visible and reopen affected tickets if their acceptance evidence no longer holds.
 
-Update relevant context and complete the [local handoff](../../../context/workflow.md#local-handoff). Use `active-task.mjs finish` for completed registered coordinator work. GitHub issue updates require a separate request.
+Update relevant context and complete the [local handoff](../../../context/workflow.md#local-handoff). Use `active-task.mjs finish` for completed registered coordinator work. GitHub issue updates and PR publication are separate actions that require a user request.
 
 ## 6. Publish the PR when requested
 
-If the user asked for a PR, continue directly from local handoff to [publication](../../../context/workflow.md#optional-publication). Run preflight, publish the draft against `main` and verify the live base and head SHA. Return the PR link with the current checks and blockers. Otherwise, finish locally.
+If the user asked for a PR, continue directly from local handoff to [publication](../../../context/workflow.md#optional-publication). List the [applicable CI jobs](../../../context/testing.md#contributor-workflow-checks) beside focused local results. Run preflight, use the [CI-first draft command](../../../docs/agents/pr-workflow.md#publish-a-draft) against `main` and verify the live base and head SHA. Return the PR link with the current checks and blockers. Otherwise, finish locally.
