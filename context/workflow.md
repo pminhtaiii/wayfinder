@@ -8,7 +8,7 @@ Choose a row once. Resume from the last verified step. The coordinator carries t
 | --- | --- | --- |
 | Maintenance or bug fix | Use the request and an observable check. Reproduce bugs first. | Affected checks and [local handoff](#local-handoff) are complete. |
 | New feature or missing decision | Follow [planning](planning.md) for the new scope or the specific gap. | The plan is approved. Continue only for authorized implementation. |
-| Approved tickets | Resume [implementation](#implementation-and-convergence) with the selected tickets and their blockers. | The integrated scope passes review and local handoff. |
+| Approved tickets | Resume [implementation](#implementation-and-convergence) with the selected tickets and their blockers. | The integrated scope passes review and local handoff. If a PR was requested, continue to [publication](#optional-publication) and return the verified link. |
 | Features 001–030 | Resume the existing plan and task ledger through [legacy implementation](#implementation-and-convergence). | The selected batch passes convergence, review and local handoff. |
 
 ### Planning
@@ -32,7 +32,13 @@ Inspect the combined diff, run [affected checks](testing.md) and [refresh contex
 
 ### Optional publication
 
-Use the [PR feedback loop](../.agents/skills/pr-feedback-loop/SKILL.md) for an authorized [PR](../docs/agents/pr-workflow.md). Request bot review only with explicit permission. Keep merge and deployment decisions separate.
+When the user requests a PR, continue after local handoff without asking again. For local-only work, stop at handoff.
+
+1. Follow the [PR feedback loop](../.agents/skills/pr-feedback-loop/SKILL.md). Run [preflight](../docs/agents/pr-workflow.md#branch-and-size) and confirm the repository, feature branch, clean working tree and intended commit.
+2. [Publish a draft](../docs/agents/pr-workflow.md#publish-a-draft) against `main` with the changes, test results, skipped checks and risks. If the branch already has an open PR, confirm its identity and update it instead of opening a duplicate.
+3. Check the live PR base and head SHA against the intended branch and commit. Return the GitHub link, draft status, current checks and remaining blockers. Report any mismatch before claiming publication is complete.
+
+Bot review, marking ready, merging, closing issues and deploying each require separate authorization.
 
 ## Input readiness
 

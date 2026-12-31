@@ -55,8 +55,12 @@ Capture declared sources with `agent-context.mjs snapshot --files ...` and verif
 
 Verify the recorded base, source snapshot and worker handoff. Integrate changes one at a time and send the combined result to the batch merger. Require the merger's passing verdict for the applicable criteria before marking a ticket done. Recompute the frontier and keep unfinished tickets open. Require a verdict on the final combined candidate before branch review.
 
-## 5. Review the integrated branch and finish locally
+## 5. Review the integrated branch and record the local handoff
 
 Run the [integrated review](../../../context/workflow.md#integrated-review) once for all selected tickets after combined verification. Supply the recorded base, spec, decisions and ticket paths to [code-review](../code-review/SKILL.md). Keep unresolved findings visible and reopen affected tickets if their acceptance evidence no longer holds.
 
-Update relevant context and complete the [local handoff](../../../context/workflow.md#local-handoff). Use `active-task.mjs finish` for completed registered coordinator work. GitHub issue updates and PR publication are separate actions that require a user request.
+Update relevant context and complete the [local handoff](../../../context/workflow.md#local-handoff). Use `active-task.mjs finish` for completed registered coordinator work. GitHub issue updates require a separate request.
+
+## 6. Publish the PR when requested
+
+If the user asked for a PR, continue directly from local handoff to [publication](../../../context/workflow.md#optional-publication). Run preflight, publish the draft against `main` and verify the live base and head SHA. Return the PR link with the current checks and blockers. Otherwise, finish locally.
