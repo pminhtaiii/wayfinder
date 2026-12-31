@@ -76,11 +76,11 @@ The **Status** line in each ticket is the task-status ledger, with exactly four 
 
 Work the **frontier**: tickets whose blockers are all `done`. Recheck blocker state before assigning readiness or starting work; after blockers complete, the authorized ticket workflow may promote the child to `ready-for-agent`. A shared component is a blocker only when required work cannot proceed through the agreed mock/stub contract; preserve independently implementable slices. Missing or unknown blockers require repair before readiness, rather than being treated as complete.
 
-Return the spec path, ticket paths, blockers and current frontier. Validate dependencies and check that every story has testable acceptance criteria. Keep implementation authorization separate from dependency readiness.
+Follow [planning review](../../../context/planning.md#planning-review) through recorded plan approval. For a draft or an earlier requested checkpoint, report the remaining steps and stop. Return the spec path, ticket paths, blockers, current frontier and approval state. Keep implementation authorization separate from dependency readiness.
 
 ### 6. Publish to GitHub only when requested
 
-Local ticket creation ends after validation. When the user authorizes issue publication, use the [issue tracker](../../../docs/agents/issue-tracker.md) and preserve the stable key on retry.
+Finish locally unless the plan is approved and the user has authorized issue publication. For authorized publication, use the [issue tracker](../../../docs/agents/issue-tracker.md) and preserve the stable key on retry.
 
 ```powershell
 node scripts/agents/publish-tickets.mjs --feature specs/<feature> --key-prefix <feature-stable-prefix>

@@ -2,7 +2,7 @@
 
 Use this reference when auditing a new feature's `spec.md`, `tickets/NN-<slug>.md`, `contracts/decisions.md` and linked supporting notes. Features 001–030 retain `spec.md`, `plan.md`, `tasks.md` and contracts. Severity meanings and the two reviewer lanes are defined in [the planning workflow](../../context/planning.md); source snapshot rules are in [review snapshots](../../context/workflow.md#review-snapshots).
 
-Use the following independent lanes only for an explicitly requested planning audit. Local planning follows [the planning workflow](../../context/planning.md). Review does not authorize implementation or publication.
+Use this guide for the [planning review](../../context/planning.md#planning-review) before plan approval or for a requested audit. Reuse approved work when resuming implementation. Review does not authorize implementation or publication.
 
 ## Keep the checks distinct
 
@@ -23,7 +23,7 @@ Treat each review report as a semantic judgment by its assigned reviewer. Keep i
 3. Verify the snapshot before relying on either report and again before handoff. Record HEAD or branch drift separately; a matching file snapshot proves only that its declared inputs are unchanged.
 4. Evaluate each report's format, then read its findings against the pinned candidate. Keep the latest report or verified reusable result from each lane with the validation result.
 
-When both lanes are requested, report each result independently and identify unresolved blocking findings.
+Report each lane independently and identify unresolved blocking findings.
 
 ### Required ticket review-lane briefs
 

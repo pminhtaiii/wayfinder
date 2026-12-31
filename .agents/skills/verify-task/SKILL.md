@@ -34,4 +34,4 @@ Record check results and any missing evidence. For factory-managed assignments f
 
 Return a compact table: `criterion/source | check | expected/observed | PASS/FAIL/BLOCKED/NOT-RUN | evidence`. Include candidate identity, snapshot path, evidence tier, overall verdict and next action. A required criterion without passing applicable evidence leaves verification incomplete. Separate task-scoped success from full-feature acceptance.
 
-Workers return the evidence to the coordinator. The coordinator verifies the integrated result and reports outstanding failures.
+Workers return evidence to the coordinator. For every implementation batch, a separate [merger agent](../../../docs/agents/task-verification.md#merger-integration-and-verification) independently verifies the integrated result, including coordinator-authored changes. The coordinator retains the verdict and reports outstanding failures.

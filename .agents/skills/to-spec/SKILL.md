@@ -24,7 +24,7 @@ Check with the user that these seams match their expectations before writing the
 
 3. Write `specs/<feature>/spec.md` using the template below. Keep research, data-model and contract notes optional: when a decision needs supporting detail, write or reuse the relevant note and link it from the owning section of the spec with a relative Markdown link. Keep decisions readable in the spec itself.
 
-4. Report the spec path, supporting notes and unresolved decisions. Continue into `/to-tickets` when requested. Create GitHub issues only under explicit authorization.
+4. Report the spec path, supporting notes and unresolved decisions. For a full planning request, continue to [to-tickets](../to-tickets/SKILL.md) once the scope is settled. Stop at a requested spec-only checkpoint. Create GitHub issues only under explicit authorization.
 
 <spec-template>
 

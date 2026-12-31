@@ -18,7 +18,11 @@ Use [verify-task](../../.agents/skills/verify-task/SKILL.md) to record expected 
 
 ## Merger integration and verification
 
-The coordinator verifies ownership and handoffs, integrates changes one at a time, then reruns affected checks on the combined candidate. Confirm returned outcomes, persisted state and refusal behavior where applicable. Recheck after a repair. A separate merger may verify an explicitly assigned batch using the same acceptance sources. Local work does not require an independent merger or publication receipt.
+Every implementation batch requires its own independent merger agent, including a single assignment or work authored by the coordinator. The coordinator integrates changes one at a time. Neither the coordinator nor an implementer may act as the merger for that batch.
+
+1. Give the merger the approved criteria, base, combined candidate, affected checks and handoff evidence. For a committed candidate, use `node scripts/agents/merger-brief.mjs --checkout <path> --base <ref> --criteria <file> --output <file>`. For uncommitted work, include a [verified snapshot](../../context/workflow.md#review-snapshots) of all affected files and the actual diff. The helper only compares commits.
+2. The merger works read-only. Rerun affected checks on the combined result and confirm returned outcomes, persisted state and refusal behavior where applicable. Report a verdict per criterion with commands, exit codes and gaps. Route repairs to the implementer.
+3. Record the merger's host identity, candidate SHA or snapshot, evidence and verdict in the session. Require a passing verdict for the final candidate. After changes, verify the new candidate and rerun affected checks. Missing or stale verification blocks completion. Worker checks, code review and CI cannot substitute for the merger.
 
 ## Focused mutation evidence
 

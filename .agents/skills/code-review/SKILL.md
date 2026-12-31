@@ -3,22 +3,22 @@ name: code-review
 description: Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes — Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs both reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to "review since X".
 ---
 
-Two-axis review of the diff between `HEAD` and a fixed point the user supplies:
+Review the diff between `HEAD` and the fixed point supplied by the coordinator or user along two axes.
 
 - **Standards** — does the code conform to this repo's documented coding standards?
 - **Spec** — does the code faithfully implement the originating issue / spec?
 
 Both axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings.
 
-Run this skill only for a requested review. Report semantic, specification and standards findings separately from implementation checks.
+Run this skill for [integrated feature review](../../../context/workflow.md#integrated-review) or a requested standalone review. Report semantic, specification and standards findings separately from implementation checks.
 
-For issue-backed reviews without explicit local spec and plan paths, the issue tracker should have been provided to you; run `/setup-matt-pocock-skills` if `docs/agents/issue-tracker.md` is missing. Reviews with explicit local spec and plan paths skip tracker setup and lookup.
+Use the supplied local feature artifacts for integrated reviews. For a standalone issue-backed review without local artifacts, follow `docs/agents/issue-tracker.md`.
 
 ## Process
 
 ### 1. Pin the fixed point
 
-Whatever the user said is the fixed point — a commit SHA, branch name, tag, `main`, `HEAD~5`, etc. If they didn't specify one, ask for it.
+For integrated work, use the recorded integration base SHA. For standalone reviews, use the user's specified reference. Ask only when the base cannot be established.
 
 Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`. Record the immutable base SHA, candidate SHA, and reviewed source snapshot or file hashes for each axis.
 
@@ -28,7 +28,7 @@ Before going further, confirm the fixed point resolves (`git rev-parse <fixed-po
 
 ### 2. Identify the spec source
 
-When the caller supplies explicit local spec and plan paths (including `/build-spec` with `FEATURE_DIR/spec.md` and `FEATURE_DIR/plan.md`), those provided artifacts are authoritative. Do not search commit messages for issue references, fetch tracker tickets, or consult `docs/agents/issue-tracker.md` for that invocation. The standards axis still uses the repository's documented coding standards. For other invocations, use the source order below.
+For `/implement-spec`, use the supplied spec, decisions and selected tickets. For `/build-spec`, use the spec, plan and selected tasks. These local artifacts are authoritative. Skip tracker lookup and pass the same scope to both reviewers. For other invocations, use the source order below.
 Look for the originating spec, in this order:
 
 1. Issue references in the commit messages (`#123`, `Closes #45`, GitLab `!67`, etc.) — fetch via the workflow in `docs/agents/issue-tracker.md`.

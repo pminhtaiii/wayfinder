@@ -42,10 +42,10 @@ Use the helper-generated brief. Add only task pointers and contract-specific det
 
 ## Integrate and record work
 
-The coordinator verifies the creation base, scope, owned files and focused checks. Integrate one assignment at a time and use [verify-task](../verify-task/SKILL.md) on the combined result. Check returned outcomes, persisted state and refusal paths relevant to the change. Mark the original task IDs complete only when the applicable criteria pass. Recompute the ready frontier after each integration.
+Before implementation, reserve capacity and spawn a separate [merger agent](../../../docs/agents/task-verification.md#merger-integration-and-verification) for every batch, including coordinator-authored work. The coordinator verifies the creation base, scope and owned files, then integrates one assignment at a time. The merger uses [verify-task](../verify-task/SKILL.md) on the combined result. Mark the original task IDs complete only after the merger passes the applicable criteria. Recompute the ready frontier after each integration and require a passing verdict on the final candidate.
 
 After an initial task failure, send one corrective prompt to the responsible worker. If the same problem persists after that prompt, stop and ask the user for guidance, following `AGENTS.md`. Continue independent ready work only when its prerequisites remain valid. Never mark downstream tasks complete while a prerequisite is unfinished.
 
 ## Finish locally
 
-Update affected context and verification records. Compare the integrated changes against the approved scope, record gaps and report the checks run. Keep blocked tasks open. Use the optional review and PR skills only when requested.
+Run [convergence](../speckit-converge/SKILL.md) on the authorized batch. Keep blocked tasks open and report any gaps outside the released scope. Run the [integrated review](../../../context/workflow.md#integrated-review) with the recorded base, spec, plan and selected task IDs. Complete the [local handoff](../../../context/workflow.md#local-handoff) and update verification records. Publication requires separate authorization.
