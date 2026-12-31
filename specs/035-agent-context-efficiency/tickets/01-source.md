@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] For tracked .ts, .tsx and .mjs files, list named top-level functions and classes and their named methods in source order with inclusive line ranges. Ignore lookalikes inside strings and comments.
-- [ ] Use qualified names for methods. Return exact source for one unique match. Missing or ambiguous names exit nonzero with locations where available. Never silently select the first match.
-- [ ] Page long results with a continuation argument bound to file content and query. Reassembly preserves the original text, including Unicode. A changed file invalidates continuation.
-- [ ] Reject unsafe paths and unsupported inputs without returning contents. Demonstrate the 4,096-byte cap on large fixtures, including a long single line. Existing context modes remain compatible.
+- [x] For tracked .ts, .tsx and .mjs files, list named top-level functions and classes and their named methods in source order with inclusive line ranges. Ignore lookalikes inside strings and comments.
+- [x] Use qualified names for methods. Return exact source for one unique match. Missing or ambiguous names exit nonzero with locations where available. Never silently select the first match.
+- [x] Page long results with a continuation argument bound to file content and query. Reassembly preserves the original text, including Unicode. A changed file invalidates continuation.
+- [x] Reject unsafe paths and unsupported inputs without returning contents. Demonstrate the 4,096-byte cap on large fixtures, including a long single line. Existing context modes remain compatible.
 
 ## Ownership and verification
 

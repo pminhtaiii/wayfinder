@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] For a successful noisy command, return status, exit code and repository-relative evidence location within 4,096 UTF-8 bytes. Retain the full permitted output in managed storage.
-- [ ] For exit 7, report 7 as the child code and exit nonzero. For a launch failure or interruption, exit nonzero or terminate by signal. When the CLI can produce output, report an incomplete run without inventing a child code or successful receipt.
-- [ ] Keep raw command arguments, output and environment values out of the summary. Mark omitted output and point to the log when available. Test noisy stdout and stderr with synthetic sentinels.
-- [ ] Verify unchanged evidence without re-execution. Reject a modified input or altered log. Preserve existing default behavior and receipt validation.
+- [x] For a successful noisy command, return status, exit code and repository-relative evidence location within 4,096 UTF-8 bytes. Retain the full permitted output in managed storage.
+- [x] For exit 7, report 7 as the child code and exit nonzero. For a launch failure or interruption, exit nonzero or terminate by signal. When the CLI can produce output, report an incomplete run without inventing a child code or successful receipt.
+- [x] Keep raw command arguments, output and environment values out of the summary. Mark omitted output and point to the log when available. Test noisy stdout and stderr with synthetic sentinels.
+- [x] Verify unchanged evidence without re-execution. Reject a modified input or altered log. Preserve existing default behavior and receipt validation.
 
 ## Ownership and verification
 
