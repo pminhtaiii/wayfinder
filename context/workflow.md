@@ -8,7 +8,7 @@ Choose a row once. Resume from the last verified step. The coordinator carries t
 | --- | --- | --- |
 | Maintenance or bug fix | Use the request and an observable check. Reproduce bugs first. | Affected checks and [local handoff](#local-handoff) are complete. |
 | New feature or missing decision | Follow [planning](planning.md) for the new scope or the specific gap. | The plan is approved. Continue only for authorized implementation. |
-| Approved tickets | Resume [implementation](#implementation-and-convergence) with the selected tickets and their blockers. | The integrated scope passes review and local handoff. |
+| Approved tickets | Resume [implementation](#implementation-and-convergence) with the selected tickets and their blockers. | The integrated scope passes review and local handoff. If a PR was requested, continue to [publication](#optional-publication) and return the verified link. |
 | Features 001–030 | Resume the existing plan and task ledger through [legacy implementation](#implementation-and-convergence). | The selected batch passes convergence, review and local handoff. |
 
 ### Planning
@@ -32,7 +32,13 @@ Inspect the combined diff, run [affected checks](testing.md) and [refresh contex
 
 ### Optional publication
 
-Use the [PR feedback loop](../.agents/skills/pr-feedback-loop/SKILL.md) for an authorized [PR](../docs/agents/pr-workflow.md). Request bot review only with explicit permission. Keep merge and deployment decisions separate.
+When the user requests a PR, continue after local handoff without asking again. For local-only work, stop at handoff.
+
+1. Follow the [PR feedback loop](../.agents/skills/pr-feedback-loop/SKILL.md). Run [preflight](../docs/agents/pr-workflow.md#branch-and-size) and confirm the repository, feature branch, clean working tree and intended commit.
+2. List focused local results and the [required long suites and jobs](testing.md#contributor-workflow-checks) in the PR. [Publish a draft](../docs/agents/pr-workflow.md#publish-a-draft) against `main` with `--mode push-only --reason "<why CI covers the long suites>"`. Include skipped checks and risks. If the branch already has an open PR, confirm its identity and update it instead of opening a duplicate.
+3. Check the live PR base and head SHA against the intended branch and commit. Return the GitHub link, draft status, current checks and remaining blockers. Report any mismatch before claiming publication is complete.
+
+Bot review, marking ready, merging, closing issues and deploying each require separate authorization.
 
 ## Input readiness
 
@@ -69,7 +75,7 @@ Keep briefs, drafts, logs and snapshots in the returned `.agent-work/<date>/<id>
 
 ### Task briefs and handoffs
 
-Give each worker one task ID, approved sources and decisions, intended change, exact paths, exclusions, prerequisites, acceptance examples, commands and evidence location. Use the relevant source brief:
+Give each worker one task ID, approved sources and decisions, intended change, exact paths, exclusions, prerequisites, acceptance examples, commands and evidence location. For a short read-only brief, run `node scripts/agents/worker-brief.mjs --ticket specs/<feature>/tickets/NN-slug.md`. Confirm authorization and path ownership separately. Use the full assignment command below when the brief is too large.
 
 ```powershell
 pnpm agent:context assignment --ticket specs/<feature>/tickets/NN-slug.md
@@ -77,6 +83,8 @@ pnpm agent:context task --tasks specs/<feature>/tasks.md --task T001
 ```
 
 Require an early checkpoint with a runnable check, proposed edit or blocker. Workers update shared state at meaningful milestones and message the coordinator at the checkpoint, on a blocker and at final handoff. Agree on scope changes before extending ownership with `active-task.mjs update --add-owned-path <path> --reason <why>`. Workers report gaps without changing acceptance criteria.
+
+For tracked TypeScript, TSX and MJS files, run `node scripts/agents/agent-context.mjs outline <path>` to locate declarations and `node scripts/agents/agent-context.mjs symbol <path> <name>` to read one. Qualify methods as `Class.method`. Invoke Node directly because package manager banners can exceed the 4,096-byte limit. For long symbols, repeat the same command with the `--continue <token>` printed on stderr and concatenate stdout without adding newlines. For [focused checks](../docs/agents/orchestration-tools.md#focused-verification-receipts), add `--compact` before `--` on run or verify to see status and evidence paths. Consult the retained log for omitted output.
 
 Require [verify-task](../.agents/skills/verify-task/SKILL.md) before worker handoff. For each criterion, report expected and observed behavior, changed paths, commands, exit codes, skipped checks and evidence pointers. Record the result with `active-task.mjs handoff`.
 
