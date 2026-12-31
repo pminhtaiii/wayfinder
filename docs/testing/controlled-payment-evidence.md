@@ -4,7 +4,7 @@ Use the [Feature 030 matrix](../../specs/030-fulfillment-recovery-acceptance/acc
 
 | Question | Required evidence | Current limit |
 | --- | --- | --- |
-| Did one authorization fund one booking? | A01 must match the owner, itinerary, confirmed supplier order, separate supplier Balance payment and captured customer amount across the UI, durable journal and both providers. | Server action and adapter tests exercise individual boundaries. A composed pass is outstanding. |
+| Did one authorization fund one booking? | A01 must match the owner, itinerary, confirmed supplier order, separate supplier Balance payment and captured customer amount across the UI, durable journal and both providers. | [PR #425 passed the controlled browser and database lanes](https://github.com/pminhtaiii/wayfinder/actions/runs/52716790956). This covers simulators only. |
 | What happened after a refusal? | A02 and A21.declined must show no capture, no order after a decline and a truthful failure state. | An unavailable provider is an inconclusive result. |
 | What happens during refresh and duplicate submission? | A09 and A21 must retain the same operation across keys and reload. Inspect each provider ledger for effective writes and the database for distinct attempts. | The form status tests cover the pending projection. They cannot establish provider counts. |
 

@@ -4,6 +4,8 @@
 **Tests**: Requested test-first implementation: write focused checks before implementation and observe failure for the intended behavior.
 **Format**: Sequential task ID, optional [P] only for independent files, [USn] on every story task, concrete target paths. New paths are planned deliverables.
 
+[Controlled evidence for T031, T032, T041, T042, T050 and T051](../032-e2e-quality/README.md) comes from the integrated payment and recovery run. T052 has a working controlled runner in the end-to-end workflow. Its separate sandbox job remains outstanding.
+
 ## Phase 1: Setup
 - [X] T001 [P] Add default-off/invalid-configuration tests in apps/api/src/payment-fulfillment/fulfillment-recovery.config.spec.ts.
 - [X] T002 Implement recovery enrollment/configuration and validated lease/expiry policy in apps/api/src/payment-fulfillment/fulfillment-recovery.config.ts and apps/api/src/app.module.ts.
@@ -41,8 +43,8 @@ Foundation checkpoint: journal, one DB claim, provider transport fidelity and is
 - [ ] T028 [US1] Implement caller-owned payment actions with safe secrets/status handling in apps/web/app/checkout/[intentId]/payment/actions.ts.
 - [ ] T029 [US1] Implement Stripe Elements form and pending/resume UI using official browser SDK tokenization in apps/web/components/checkout/PaymentFormClient.tsx (record any required client dependency in context/library-docs.md).
 - [ ] T030 [US1] Replace the disabled payment placeholder with working form and truthful confirmation/failure states in apps/web/app/checkout/[intentId]/payment/page.tsx.
-- [ ] T031 [US1] Add real DB integration for reserved-before-PI evidence and A01-A09/A21 lifecycle variants in apps/api/test/fulfillment-payment-lifecycle.e2e-spec.ts.
-- [ ] T032 [US1] Add customer-flow/pending/duplicate-create browser cases in apps/web/tests/fulfillment-recovery.spec.ts; defer US2 event/restart/operator variants until T042.
+- [x] T031 [US1] Add real DB integration for reserved-before-PI evidence and A01-A09/A21 lifecycle variants in apps/api/test/fulfillment-payment-lifecycle.e2e-spec.ts.
+- [x] T032 [US1] Add customer-flow/pending/duplicate-create browser cases in apps/web/tests/fulfillment-recovery.spec.ts; defer US2 event/restart/operator variants until T042.
 
 Independent US1 test: demonstrate A01, A02, A05 confirmed/definite outcomes, A08 pre-create check and A21 reservation/creation portions. Assert truthful pending for unresolved variants. Complete automatic/event recovery and operator portions are explicit US2 dependencies, not falsely counted as independently delivered.
 
@@ -55,8 +57,8 @@ Independent US1 test: demonstrate A01, A02, A05 confirmed/definite outcomes, A08
 - [ ] T038 [US2] Implement authenticated operator queue/detail UI in apps/web/app/admin/booking-reconciliation/page.tsx and apps/web/components/admin/BookingReconciliationQueue.tsx.
 - [ ] T039 [P] [US2] Add signed duplicate/out-of-order authorization/capture/creation events and stale-owner evidence tests in apps/api/src/payment/payment-webhook.service.spec.ts.
 - [ ] T040 [US2] Retain verified ingress/deduplication and reduce payment events under the workflow fence in apps/api/src/payment/payment-webhook.service.ts; route relevant verified supplier creation events in apps/api/src/disruption/webhook/duffel-webhook.controller.ts and apps/api/src/disruption/webhook/duffel-inbox.service.ts only after account contract verification.
-- [ ] T041 [US2] Add real DB operator/sweeper contention, expired DB lease, late evidence and audit coverage in apps/api/test/fulfillment-reconciliation.e2e-spec.ts.
-- [ ] T042 [US2] Complete A09 event, A10-A15, A18 isolation and A21 late-authorization browser variants in apps/web/tests/fulfillment-recovery.spec.ts.
+- [x] T041 [US2] Add real DB operator/sweeper contention, expired DB lease, late evidence and audit coverage in apps/api/test/fulfillment-reconciliation.e2e-spec.ts.
+- [x] T042 [US2] Complete A09 event, A10-A15, A18 isolation and A21 late-authorization browser variants in apps/web/tests/fulfillment-recovery.spec.ts.
 
 Independent US2 test: A10-A15 plus US2 portions of A09/A18/A21 after US1. Use virtual scheduling for escalation and real DB-time short leases for takeover.
 
@@ -68,8 +70,8 @@ Independent US2 test: A10-A15 plus US2 portions of A09/A18/A21 after US1. Use vi
 - [ ] T047 [P] [US3] Add guarded isolated provider auth/mapping/webhook/expiry/discovery/cancellation contracts in apps/api/test/fulfillment-provider-contract.e2e-spec.ts.
 - [ ] T048 [US3] Add sandbox-only config and exclude it from ordinary discovery in apps/api/test/jest-fulfillment-sandbox.json and apps/api/jest-integration.json; update specs/030-fulfillment-recovery-acceptance/quickstart.md.
 - [ ] T049 [P] [US3] Add A20 real >=130-second create timeout check in apps/api/test/fulfillment-provider-timeout.e2e-spec.ts and apps/api/test/jest-fulfillment-timeout.json with >=180000-ms test/service budget.
-- [ ] T050 [US3] Partition long timeout discovery and wire route-contract/controlled lanes in apps/api/jest-integration.json, apps/api/package.json, apps/web/package.json and apps/web/scripts/run-playwright.mjs.
-- [ ] T051 [P] [US3] Add omission/zero-scenario/skip/infrastructure/redaction gate contract checks in tests/ci/fulfillment-acceptance.contract.test.mjs.
+- [x] T050 [US3] Partition long timeout discovery with apps/api/test/jest-fulfillment-controlled.json and apps/api/test/jest-fulfillment-timeout.json. Wire route-contract and controlled lanes in .github/workflows/end-to-end.yml.
+- [x] T051 [P] [US3] Add omission/zero-scenario/skip/infrastructure/redaction gate contract checks in tests/ci/fulfillment-acceptance.contract.test.mjs.
 - [ ] T052 [US3] Implement service-owning controlled runner, required variant manifest checks, A20 lane and separate manual/nightly sandbox job in scripts/ci/run-fulfillment-acceptance.mjs and .github/workflows/ci.yml; preserve ci-status aggregation and relevant path triggers.
 
 Independent US3 test: A16/A17 legacy and rollback fixtures, A18 gate failure modes, A19 sandbox contract with explicit prerequisites and A20 actual transport threshold. Sandbox-skipped is not passed; required controlled checks remain independent of provider secrets.
