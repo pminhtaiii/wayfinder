@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] For a valid ready ticket, include ID, status, objective, acceptance checklist, owned paths, verification command and relative spec and decisions pointers. Include a reminder to confirm authorization and ownership before starting.
 - [ ] For pending, in-progress and done tickets, identify the status and any unfinished blockers without recommending a new assignment. Test the same dependency before and after the sibling is marked done. No output grants permission or changes state.
@@ -15,4 +15,4 @@
 
 Covers [story 3](../spec.md#user-stories) under the [agreed decisions](../contracts/decisions.md). Own scripts/agents/worker-brief.mjs and tests/agents/worker-brief.test.mjs.
 
-Run `node --test tests/agents/worker-brief.test.mjs` with temporary synthetic fixtures. Implementation requires separate authorization.
+Run `node --test tests/agents/worker-brief.test.mjs` with temporary synthetic fixtures. Implementation authorized locally.

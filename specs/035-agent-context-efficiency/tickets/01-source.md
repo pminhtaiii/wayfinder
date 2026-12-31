@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] For tracked .ts, .tsx and .mjs files, list named top-level functions and classes and their named methods in source order with inclusive line ranges. Ignore lookalikes inside strings and comments.
 - [ ] Use qualified names for methods. Return exact source for one unique match. Missing or ambiguous names exit nonzero with locations where available. Never silently select the first match.
@@ -15,4 +15,4 @@
 
 Covers [story 1](../spec.md#user-stories) under the [agreed decisions](../contracts/decisions.md). Own scripts/agents/agent-context.mjs, scripts/agents/agent-context-common.mjs, scripts/agents/agent-context-source.mjs and tests/agents/agent-context-source.test.mjs.
 
-Run `node --test tests/agents/agent-context-source.test.mjs` with temporary synthetic fixtures. Implementation requires separate authorization.
+Run `node --test tests/agents/agent-context-source.test.mjs` with temporary synthetic fixtures. Implementation authorized locally.
