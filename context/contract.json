@@ -15,6 +15,16 @@
   ],
   "requiredSkillStages": [
     {
+      "skill": "to-spec",
+      "stage": "Planning",
+      "path": ".agents/skills/to-spec/SKILL.md"
+    },
+    {
+      "skill": "to-tickets",
+      "stage": "Planning",
+      "path": ".agents/skills/to-tickets/SKILL.md"
+    },
+    {
       "skill": "verify-task",
       "stage": "Task briefs and handoffs",
       "path": ".agents/skills/verify-task/SKILL.md"
@@ -41,12 +51,12 @@
     },
     {
       "skill": "code-review",
-      "stage": "Optional review and publication",
+      "stage": "Integrated review",
       "path": ".agents/skills/code-review/SKILL.md"
     },
     {
       "skill": "pr-feedback-loop",
-      "stage": "Optional review and publication",
+      "stage": "Optional publication",
       "path": ".agents/skills/pr-feedback-loop/SKILL.md"
     }
   ],

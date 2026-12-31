@@ -1,39 +1,103 @@
 # Contributor workflow
 
+## Workflow pipeline
+
+Choose a row once. Resume from the last verified step. The coordinator carries the approved scope through handoff without asking the user to invoke each skill.
+
+| Request | Start here | Finish when |
+| --- | --- | --- |
+| Maintenance or bug fix | Use the request and an observable check. Reproduce bugs first. | Affected checks and [local handoff](#local-handoff) are complete. |
+| New feature or missing decision | Follow [planning](planning.md) for the new scope or the specific gap. | The plan is approved. Continue only for authorized implementation. |
+| Approved tickets | Resume [implementation](#implementation-and-convergence) with the selected tickets and their blockers. | The integrated scope passes review and local handoff. |
+| Features 001–030 | Resume the existing plan and task ledger through [legacy implementation](#implementation-and-convergence). | The selected batch passes convergence, review and local handoff. |
+
+### Planning
+
+Use [to-spec](../.agents/skills/to-spec/SKILL.md) to agree on the outcome and write the spec. Use [to-tickets](../.agents/skills/to-tickets/SKILL.md) to prepare the dependency graph. Run validation and both independent [planning reviews](planning.md#planning-review) before recording plan approval. Keep a draft at the requested checkpoint. Publish tickets only when authorized.
+
+### Implementation and convergence
+
+Check [input readiness](#input-readiness) and [ownership](active_task.md). For delegated work, follow the [coordination loop](#agent-coordination) through integration. Use [TDD](../.agents/skills/tdd/SKILL.md) at the agreed boundary. For a cross-service journey, identify the dependencies replaced by the [system test](testing.md#e2e-testing-instructions). Keep external booking and payment effects disabled.
+
+- [implement-spec](../.agents/skills/implement-spec/SKILL.md) owns ticket selection, dispatch, integration verification and review. Each ticket's Status records progress.
+- [build-spec](../.agents/skills/build-spec/SKILL.md) owns the legacy batch. Keep `tasks.md` as its ledger and use [convergence](../.agents/skills/speckit-converge/SKILL.md) to compare the integrated batch with approved expectations.
+
+### Integrated review
+
+After verifying the selected work together, run one branch-wide [code review](../.agents/skills/code-review/SKILL.md) against the recorded integration base. Supply the spec, decisions and selected tickets or legacy plan and tasks. Review both standards and scope. Resolve blocking findings, rerun affected checks and recheck the changed material before handoff. Report any unverified scope or blocked review. Maintenance gets a standalone review only on request.
+
+### Local handoff
+
+Inspect the combined diff, run [affected checks](testing.md) and [refresh context](#context-refresh). Report the verified behavior, commands, failures, skips and remaining risks. Preserve unfinished work. Local completion requires no issue, PR, bot review or remote receipt.
+
+### Optional publication
+
+Use the [PR feedback loop](../.agents/skills/pr-feedback-loop/SKILL.md) for an authorized [PR](../docs/agents/pr-workflow.md). Request bot review only with explicit permission. Keep merge and deployment decisions separate.
+
 ## Input readiness
 
 Read the request and inspect local status and shared assignments. For an existing contributor branch, use the [preparation report](../docs/agents/orchestration-tools.md) before dispatch. It checks Git and live PR state. If offline, record that freshness and PR state are unknown. Preserve local work. Never use an unavailable or blocked report to claim a fresh reservation.
 
-For a new feature branch, fetch origin/main and choose an unused name under [branch conventions](../docs/agents/pr-conventions.md). Target main directly. If a prior PR was merged to main, use the documented prepare-next flow. Preserve incompatible records unchanged and start a fresh branch from origin/main in a clean checkout. Never silently replace a recorded base.
+For a new feature branch, fetch origin/main and choose an unused `feat/scope-description` name under [branch conventions](../docs/agents/pr-conventions.md). Target main directly. If a prior PR was merged to main, use the documented prepare-next flow. Preserve incompatible records unchanged and start a fresh branch from origin/main in a clean checkout. Never silently replace a recorded base.
 
-For maintenance use the request and affected checks. For a new ticket, read its spec, decisions and blockers. Run `pnpm agent:context assignment --ticket specs/<feature>/tickets/NN-slug.md`. For features 001–030 use the [legacy ledger](planning.md) and confirm scope before selecting work.
-
-## Workflow pipeline
-
-Start with the user's goal, the working tree and the smallest observable acceptance check. For a bug, reproduce the failure. For maintenance, work directly from the request. For a feature, follow [planning](planning.md) and reuse approved scope.
-
-1. Choose a behavior at a public boundary. For a cross-service journey, start with [the system test](testing.md#e2e-testing-instructions) and identify which dependencies it replaces.
-2. Reproduce the gap with a failing test or a surviving mutation. Make the smallest change, then rerun the same assertion on the clean candidate.
-3. Run affected package checks and inspect the combined diff. Record skipped checks and concrete blockers. Preserve approved expectations and keep production effects off.
-4. Refresh context and hand off locally. Only use [publication tooling](../docs/agents/pr-workflow.md) if requested. Local completion requires no PR, bot review or remote receipt.
-
-### Implementation and convergence
-
-Use [implement-spec](../.agents/skills/implement-spec/SKILL.md) for approved tickets and [build-spec](../.agents/skills/build-spec/SKILL.md) for the legacy ledger. Apply [TDD](../.agents/skills/tdd/SKILL.md) at the agreed boundary. Use [convergence](../.agents/skills/speckit-converge/SKILL.md) to compare the integrated candidate with approved expectations. Preserve test failures and report any skipped execution. Never infer feature acceptance from a maintenance check.
-
-### Optional review and publication
-
-When requested, use [code review](../.agents/skills/code-review/SKILL.md) for independent findings. Resolve blocking issues and recheck changed inputs. Use the [PR feedback loop](../.agents/skills/pr-feedback-loop/SKILL.md) only for authorized publication. Bot review needs an explicit request. Review advice cannot override required checks or human merge authority.
+For a ticket, read its spec, decisions and blockers. Run `pnpm agent:context assignment --ticket specs/<feature>/tickets/NN-slug.md`. For features 001–030 use the [legacy ledger](planning.md#legacy-features-001030) and confirm scope before selecting work.
 
 ## Agent coordination
 
+**Every implementation batch requires a separate merger agent.** Reserve a slot and spawn one independent merger per batch before dispatching workers or starting your own edits. This includes single-task, maintenance and coordinator-authored batches. Keep the same merger for successive handoffs and repairs within the batch.
+
+The coordinator owns scope, acceptance criteria, dispatch and the combined result. Handle indivisible work directly. For a batch, check [input readiness](#input-readiness) once, then repeat this loop until the selected work is verified or blocked.
+
+1. **Select ready work.** Intersect user-authorized scope with satisfied dependencies and available owners. Use ticket files for new features and `tasks.md` for 001–030. For each criterion, identify its source, the evidence needed and who can provide it. Keep dependencies on another owner or external system visible.
+2. **Dispatch independent assignments.** Register ownership and send a [brief](#task-briefs-and-handoffs) for each ready ticket or task. Launch independent workers up to available capacity before waiting. Isolate overlapping edits in separate worktrees and serialize shared builds, databases and generated outputs.
+3. **Respond to checkpoints.** Check each handoff and integrate one result at a time. Send the combined candidate to the merger for [verification](#integration-and-verification). On a blocker, follow [recovery](#blockers-and-recovery). Continue unrelated ready work while prerequisites hold.
+4. **Recompute readiness.** Mark work complete only after the merger confirms the applicable criteria. Recheck dependencies, scope and ownership as slots open. After the merger passes the final combined candidate, proceed to [integrated review](#integrated-review) for features or [local handoff](#local-handoff) for maintenance.
+
 ### Active-task handoff
 
-Check [shared ownership](active_task.md) before parallel edits. Use `pnpm agent:work start --session <id>` and keep evidence under the returned directory. Give workers separate paths, including generated artifacts. Serialize builds and shared storage, use worktrees for overlapping edits, and retain unfinished work.
+Start with the [shared assignments](active_task.md). Reuse the current session when resuming. For a new batch, create a session and register the coordinator before dispatch.
+
+```powershell
+node scripts/agents/active-task.mjs list --compact
+pnpm agent:work start --session <id>
+```
+
+Keep briefs, drafts, logs and snapshots in the returned `.agent-work/<date>/<id>/` directory. Keep specs and ticket status in their canonical files. Follow the [registration guide](../docs/agents/active-task-handoff.md) for each owner.
+
+- **New worktree.** Follow the [workspace guide](../docs/agents/workspace.md). Reserve against freshly fetched `origin/main` from a parent at that exact SHA. Stop on a fetch or base mismatch. Create the worktree, bind it and run `edit-ready` while clean at the creation SHA, before edits. Preserve the creation base through later integration.
+- **Existing checkout.** Preserve the current branch and local work. Use the existing assignment when resuming. For a new worker in that checkout use contributor preparation with `--register` and explicit owned paths. For factory-managed work, apply the [factory checks](../docs/agents/orchestration-tools.md#factory-state-checks).
 
 ### Task briefs and handoffs
 
-Provide the approved scope, acceptance examples, source paths, ownership, prerequisites and exact checks. For legacy work use `pnpm agent:context task --tasks <tasks.md> --task <id>`. Workers report changed paths, command results and gaps. Integrate one dependency at a time and verify the combined behavior. [verify-task](../.agents/skills/verify-task/SKILL.md) provides detailed checks for delegated work.
+Give each worker one task ID, approved sources and decisions, intended change, exact paths, exclusions, prerequisites, acceptance examples, commands and evidence location. Use the relevant source brief:
+
+```powershell
+pnpm agent:context assignment --ticket specs/<feature>/tickets/NN-slug.md
+pnpm agent:context task --tasks specs/<feature>/tasks.md --task T001
+```
+
+Require an early checkpoint with a runnable check, proposed edit or blocker. Workers update shared state at meaningful milestones and message the coordinator at the checkpoint, on a blocker and at final handoff. Agree on scope changes before extending ownership with `active-task.mjs update --add-owned-path <path> --reason <why>`. Workers report gaps without changing acceptance criteria.
+
+Require [verify-task](../.agents/skills/verify-task/SKILL.md) before worker handoff. For each criterion, report expected and observed behavior, changed paths, commands, exit codes, skipped checks and evidence pointers. Record the result with `active-task.mjs handoff`.
+
+### Blockers and recovery
+
+Record the failure, affected criterion, owner and next action. Try one targeted correction for a concrete failure. For a timeout without a result, follow [timeout escalation](../docs/agents/verification-evidence.md#local-timeout-escalation). If unresolved, mark the assignment blocked and report it before replacement. Preserve partial work and leave dependent tasks open.
+
+After interruption, inspect the compact list first. Use these read-only reports for a specific assignment or for additional dependency and authorization context:
+
+```powershell
+node scripts/agents/recovery-report.mjs --owner <owner> --task <task>
+pnpm agent:context resume
+```
+
+Confirm agent liveness with the host before reassignment. A quiet checkout proves nothing about liveness. Check the latest user direction and decisions before resuming. Preserve predecessor evidence and link any replacement.
+
+### Integration and verification
+
+The coordinator checks ownership, base, handoff hashes and evidence before integrating each change. The independent merger follows the [merger contract](../docs/agents/task-verification.md#merger-integration-and-verification) and returns a verdict for the exact combined candidate. Record the agent identity, candidate and verdict in the session. If the merger is unavailable or evidence is incomplete, keep acceptance blocked. Send any changed candidate back for verification before completion.
+
+After [local handoff](#local-handoff), record completed coordinator work with `active-task.mjs finish`. Leave resumable sessions open. When all assignments are settled, run `pnpm agent:work finish --session <date>/<id>`. Cleanup requires separate authorization.
 
 ### Local campaigns
 
@@ -41,7 +105,9 @@ To prepare a batch of dependency-ready tickets, use the [campaign guide](../docs
 
 ### Review snapshots
 
-For reusable evidence, save `pnpm agent:context snapshot --files <paths...>` as JSON in the session. Run `pnpm agent:context verify --snapshot <file>` before reuse. Changed inputs require fresh evidence. File hashes cover only declared paths.
+Pin the base and candidate for review. Hold writes or use an isolated checkout during verification. Save `pnpm agent:context snapshot --files <paths...>` as JSON in the session. Run `pnpm agent:context verify --snapshot <file>` in the intended checkout before dispatch and reuse. File hashes cover only declared paths. Reassess authorization separately when decisions or ledgers change.
+
+Keep the standards and spec reports independent. Record each finding's ID, reproducer, regression coverage, disposition and candidate SHA. After repairs, rerun affected checks and review changed inputs. Retain earlier results against their original candidate.
 
 ### Skill evaluation evidence
 

@@ -19,6 +19,8 @@ Delegate implementation through the [coordination workflow](../../../context/wor
 
 ## 1. Resolve the feature and integration branch
 
+Confirm the [approved plan](../../../context/planning.md#planning-review) covers the selected scope. Reuse the recorded decision and review evidence when resuming. A ticket status update alone does not reopen planning. If scope or acceptance criteria changed, return only the affected decisions to planning.
+
 Read `AGENTS.md`, the [planning workflow](../../../context/planning.md), the selected spec and its ticket ledger. Confirm authorization against the user's scope and any decisions in `contracts/decisions.md`. Preserve the current feature branch and uncommitted work. Use a factory manifest only for an assignment designated as factory-managed.
 
 ## 2. Compute the frontier
@@ -35,6 +37,8 @@ Intersect the validator's `readyFrontier` with released scope and ownership avai
 
 ## 3. Dispatch one fresh implementer per ticket
 
+Reserve capacity and spawn a separate [merger agent](../../../docs/agents/task-verification.md#merger-integration-and-verification) for every implementation batch before dispatch. Include coordinator-authored work in the merger's scope.
+
 Reserve, create and bind each worktree through the [workspace guide](../../../docs/agents/workspace.md). Honor its freshness and exact creation-base checks, and the registered integration ref. When the required creation base differs from the integration tip, establish the integration ancestry through the documented lifecycle before edits; report a conflict in prerequisites instead of resetting another checkout. Run `edit-ready` before implementation where required.
 
 Generate the source brief with `agent-context.mjs assignment --ticket`. Complete it using this worker brief pattern before dispatch:
@@ -49,8 +53,10 @@ Capture declared sources with `agent-context.mjs snapshot --files ...` and verif
 
 ## 4. Integrate and verify
 
-Verify the recorded base, source snapshot and worker handoff. Integrate changes one at a time and rerun affected checks on the combined result using [task verification](../../../docs/agents/task-verification.md). Reassess changed sources, record command results and keep unfinished tickets open. Once the applicable criteria pass, update the ticket status and recompute the frontier.
+Verify the recorded base, source snapshot and worker handoff. Integrate changes one at a time and send the combined result to the batch merger. Require the merger's passing verdict for the applicable criteria before marking a ticket done. Recompute the frontier and keep unfinished tickets open. Require a verdict on the final combined candidate before branch review.
 
-## 5. Finish locally
+## 5. Review the integrated branch and finish locally
 
-Update relevant context, record evidence and report unresolved work. Use `active-task.mjs finish` for registered coordinator work. Reviews, GitHub issue updates and [PR publication](../../../docs/agents/pr-workflow.md) are separate actions that require a user request.
+Run the [integrated review](../../../context/workflow.md#integrated-review) once for all selected tickets after combined verification. Supply the recorded base, spec, decisions and ticket paths to [code-review](../code-review/SKILL.md). Keep unresolved findings visible and reopen affected tickets if their acceptance evidence no longer holds.
+
+Update relevant context and complete the [local handoff](../../../context/workflow.md#local-handoff). Use `active-task.mjs finish` for completed registered coordinator work. GitHub issue updates and PR publication are separate actions that require a user request.
