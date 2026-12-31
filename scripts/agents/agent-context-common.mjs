@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 
 const moduleRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const usage = `Usage:
+  node scripts/agents/agent-context.mjs outline <path> [--continue <token>] [--root <checkout>]
+  node scripts/agents/agent-context.mjs symbol <path> <name|Class.method> [--continue <token>] [--root <checkout>]
+  Repeat the query with the --continue argument printed on stderr to get the next page.
   node scripts/agents/agent-context.mjs assignment --uc UC-03 [--root <checkout>]
   node scripts/agents/agent-context.mjs assignment --ticket <specs/feature/tickets/NN-slug.md> [--root <checkout>]
   node scripts/agents/agent-context.mjs task --ticket <specs/feature/tickets/NN-slug.md> [--root <checkout>]

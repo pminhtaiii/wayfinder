@@ -11,6 +11,10 @@ function parseArguments(argv) {
     return { help: true };
   }
   const mode = argv[0];
+  if (mode === 'outline' || mode === 'symbol') {
+    if (argv.length === 2 && ['-h', '--help'].includes(argv[1])) return { help: true };
+    return { mode, source: argv.slice(1) };
+  }
   if (!['assignment', 'handoff', 'resume', 'task', 'batch', 'review-ready', 'snapshot', 'verify'].includes(mode)) fail(`Unknown mode: ${mode}`);
   if (argv.slice(1).includes('--help') || argv.slice(1).includes('-h')) {
     if (argv.length === 2) return { help: true };
@@ -113,6 +117,10 @@ async function main() {
   if (args.help) {
     process.stdout.write(`${usage}\n`);
     return;
+  }
+  if (args.source) {
+    const { sourceContext } = await import('./agent-context-source.mjs');
+    return sourceContext(args.mode, args.source);
   }
   const values = args.values;
   const root = await resolveRoot(values.get('--root'));
