@@ -117,10 +117,13 @@ async function run(args) {
   const store = await dataDirectory(repo, 'state');
   const statePath = resolve(store, 'active-tasks.json');
   await withLock(resolve(store, 'active-task.lock'), async () => {
-    const original = await lstat(path);
-    if (!original.isFile() || original.isSymbolicLink()) throw new Error('active_task.md must be a regular file, not a link.');
-    const source = await readFile(path, 'utf8');
-    if (command !== 'migrate-legacy') parseLegacyView(source, validateEntries);
+    const original = await lstat(path).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (original) {
+      if (!original.isFile() || original.isSymbolicLink()) throw new Error('active_task.md must be a regular file, not a link.');
+      if (command !== 'migrate-legacy') parseLegacyView(await readFile(path, 'utf8'), validateEntries);
+    }
     if (command === 'migrate-legacy') {
       const migrated = await migrateLegacyViews(repo, store, statePath, (view) => parseLegacyView(view, validateEntries), validateEntries);
       return console.log(JSON.stringify(migrated, null, 2));

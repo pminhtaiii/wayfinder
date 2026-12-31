@@ -1,6 +1,6 @@
 # Context Maintenance
 
-Keep the milestone sections and evidence links in `context/progress-checker.md`. Keep current feature pointers in `context/active-feature.md` and live assignments in the ignored shared register. Run `node scripts/ci/check-context.mjs` after changes.
+Track delivery progress in [GitHub Issues](https://github.com/pminhtaiii/wayfinder/issues). Keep live assignments in the ignored shared register. Run `node scripts/ci/check-context.mjs` after changes.
 
 After implementation and verification, review [the context index](../../context/README.md) against the actual changes. Update every affected document, including architecture, approved stack choices, runtime policies, state, permissions, standards, testing, and implementation status when relevant. Preserve each document's headings, tables, terminology, and level of detail; edit the owning statement rather than appending a second version. Keep target design separate from implemented behavior. Progress claims cite inspected paths and actual verification commands/results; a passing helper test does not verify a product runtime capability. Record unresolved conflicts instead of inventing a decision.
 

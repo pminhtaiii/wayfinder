@@ -17,7 +17,7 @@ Use [to-spec](../.agents/skills/to-spec/SKILL.md) to agree on the outcome and wr
 
 ### Implementation and convergence
 
-Check [input readiness](#input-readiness) and [ownership](active_task.md). For delegated work, follow the [coordination loop](#agent-coordination) through integration. Use [TDD](../.agents/skills/tdd/SKILL.md) at the agreed boundary. For a cross-service journey, identify the dependencies replaced by the [system test](testing.md#e2e-testing-instructions). Keep external booking and payment effects disabled.
+Check [input readiness](#input-readiness) and [ownership](#active-task-handoff). For delegated work, follow the [coordination loop](#agent-coordination) through integration. Use [TDD](../.agents/skills/tdd/SKILL.md) at the agreed boundary. For a cross-service journey, identify the dependencies replaced by the [system test](testing.md#e2e-testing-instructions). Keep external booking and payment effects disabled.
 
 - [implement-spec](../.agents/skills/implement-spec/SKILL.md) owns ticket selection, dispatch, integration verification and review. Each ticket's Status records progress.
 - [build-spec](../.agents/skills/build-spec/SKILL.md) owns the legacy batch. Keep `tasks.md` as its ledger and use [convergence](../.agents/skills/speckit-converge/SKILL.md) to compare the integrated batch with approved expectations.
@@ -28,7 +28,7 @@ After verifying the selected work together, run one branch-wide [code review](..
 
 ### Local handoff
 
-Inspect the combined diff, run [affected checks](testing.md) and [refresh context](#context-refresh). Report the verified behavior, commands, failures, skips and remaining risks. Preserve unfinished work. Local completion requires no issue, PR, bot review or remote receipt.
+Inspect the combined diff, [choose evidence](verification.md), run [affected checks](testing.md) and [refresh context](#context-refresh). Report the verified behavior, commands, failures, skips and remaining risks. Preserve unfinished work. Local completion requires no issue, PR, bot review or remote receipt.
 
 ### Optional publication
 
@@ -61,10 +61,11 @@ The coordinator owns scope, acceptance criteria, dispatch and the combined resul
 
 ### Active-task handoff
 
-Start with the [shared assignments](active_task.md). Reuse the current session when resuming. For a new batch, create a session and register the coordinator before dispatch.
+List shared assignments from the ignored registry before claiming work. Reuse the current session when resuming. For a new batch, create a session and register the coordinator before dispatch.
 
 ```powershell
 node scripts/agents/active-task.mjs list --compact
+pnpm agent:work list
 pnpm agent:work start --session <id>
 ```
 

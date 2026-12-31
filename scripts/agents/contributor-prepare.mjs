@@ -278,7 +278,7 @@ export async function contributorPrepare(args, dependencies = {}) {
       checkout: { root: repo.root, branch: null, head: null, base: null, behind: null, ahead: null, dirty: false, dirtyPaths: [] },
       pullRequest: { state: 'UNKNOWN', number: null, url: null, repository: null },
       assignment: { role: values.register ? 'worker' : 'unassigned', registered: false, session: values.session ?? null, owner: values.owner ?? null, task: values.task ?? null },
-      context: { navigation: 'context/active_task.md', workflow: 'context/workflow.md', task: values.task ? `active-task:${values.owner}/${values.task}` : null, freshness: 'unknown' },
+      context: { navigation: 'context/README.md', workflow: 'context/workflow.md', task: values.task ? `active-task:${values.owner}/${values.task}` : null, freshness: 'unknown' },
       environment: environmentState,
       blockers: [error.message],
       nextCommand: { command: 'node', args: ['scripts/agents/pr-workflow.mjs', 'preflight', '--root', repo.root] },
@@ -299,7 +299,7 @@ export async function contributorPrepare(args, dependencies = {}) {
   };
   const assignment = { role: values.register ? 'worker' : 'unassigned', registered: false, session: values.session ?? null, owner: values.owner ?? null, task: values.task ?? null };
   const context = {
-    navigation: 'context/active_task.md',
+    navigation: 'context/README.md',
     workflow: 'context/workflow.md',
     task: values.task ? `active-task:${values.owner}/${values.task}` : null,
     freshness: preflight.behind > 0 ? 'behind-main' : 'current-with-main',

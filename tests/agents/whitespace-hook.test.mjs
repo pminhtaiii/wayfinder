@@ -11,7 +11,7 @@ test('workflow size ceilings are bounded and do not exempt implementation files'
   assert.equal(stagedLimit('.agents/skills/writing-skills/SKILL.md'), 50_000);
   assert.equal(stagedLimit('.github/workflows/runtime-checks.yml'), 50_000);
   assert.equal(stagedLimit('.specify/scripts/powershell/common.ps1'), 40_000);
-  assert.equal(stagedLimit('docs/history/progress-archive.md'), 502_000);
+  assert.equal(stagedLimit('docs/history/progress-archive.md'), 20_000);
   for (const path of ['scripts/agents/active-task.mjs', '.agents/skills/example/script.mjs', 'docs/history/script.ts', 'apps/web/src/page.tsx', '.github/workflows/script.js'])
     assert.equal(stagedLimit(path), 20_000);
 });

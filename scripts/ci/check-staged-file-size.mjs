@@ -18,7 +18,6 @@ export function stagedLimit(path, status) {
   if (/^\.agents\/skills\/[^/]+\/.+\.md$/.test(path)) return 50_000;
   if (/^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)) return 50_000;
   if (/^\.specify\/scripts\/powershell\/[^/]+\.ps1$/.test(path)) return 40_000;
-  if (path === 'docs/history/progress-archive.md') return 502_000;
   return LIMIT_BYTES;
 }
 const LOCKFILES = new Set(['bun.lock', 'bun.lockb', 'npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'uv.lock', 'yarn.lock']);
@@ -53,8 +52,6 @@ function isExcluded(path) {
   const basename = parts.at(-1);
   return (
     LOCKFILES.has(basename) ||
-    parts.join('/') === 'context/progress_checker.md' ||
-    parts.join('/') === 'context/progress-checker.md' ||
     parts.join('/') === 'config/secret-scan-exemptions.json' ||
     ['tests', 'specs'].includes(parts[0]) ||
     parts.includes('node_modules') ||

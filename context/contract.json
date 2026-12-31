@@ -2,13 +2,12 @@
   "requiredDocuments": [
     "AGENTS.md",
     "context/README.md",
-    "context/active-feature.md",
-    "context/active_task.md",
+    "context/invariants.md",
+    "context/verification.md",
     "context/architecture.md",
     "context/code-standards.md",
     "context/library-docs.md",
     "context/planning.md",
-    "context/progress-checker.md",
     "context/project-overview.md",
     "context/testing.md",
     "context/workflow.md"

@@ -40,8 +40,11 @@ test('assignment derives a UC brief and flags missing planning artifacts without
 
 test('handoff derives canonical counts and workflow pointers from source docs', async t => {
   const current = await fixture(t);
+  await writeFile(join(current.root, 'specs/feature/verification.md'), '# Evidence\n');
   const result = run(current, ['handoff', '--tasks', 'specs/feature/tasks.md']);
   assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /active-feature\.md/);
+  assert.match(result.stdout, /context\/verification\.md/);
   assert.match(result.stdout, /Canonical tasks: 1 checked; 6 open; 7 total/);
   assert.match(result.stdout, /First unchecked candidate \(not authorization\): - \[ \] T002/);
   assert.match(result.stdout, /specs\/feature\/verification\.md/);
