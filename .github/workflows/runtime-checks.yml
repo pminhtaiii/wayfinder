@@ -350,6 +350,10 @@ jobs:
         env:
           NODE_OPTIONS: --require=${{ github.workspace }}/tests/ci/node-network-guard.cjs
         run: pnpm --filter @web/frontend run test:compatibility
+      - name: Run web unit tests
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/tests/ci/node-network-guard.cjs
+        run: pnpm --filter @web/frontend test:unit
       - name: Run web characterization safety checks
         env:
           PLAYWRIGHT_FRONTEND_ONLY: 'true'
