@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** pending-dependencies
+**Status:** in-progress
 
 - [ ] Expose pnpm run check:file-size -- <paths...> for working bytes and --tracked for all index entries. Reuse 01 classification. Document both modes and label working estimates versus index measurements. Neither mode writes files.
 - [ ] Show signed growth versus HEAD at that path (zero baseline for additions), path, bytes, category, limit and suggested action. For default strict code and context test 17,999 quiet, 18,000 advisory, 20,000 advisory and 20,001 blocker. Tests warn only above 20,000. Exit zero on findings and nonzero for invalid inputs or failed reads.
