@@ -3,24 +3,9 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const LIMIT_BYTES = 20_000;
+import { classifyFile, LIMIT_BYTES, sizeSeverity } from './file-size-policy.mjs';
 
-// Keep bounds on imported reference material, CI definitions and Spec Kit tooling.
-// Application and contributor implementation files always use the default limit.
-export function stagedLimit(path, status) {
-  // Only in-place edits to these existing fixtures and the advisory log get
-  // maintenance headroom. New files, copies and renames retain the default.
-  if (status === 'M') {
-    if (path === 'apps/api/src/chat-handoff/chat-handoff.service.spec.ts') return 57_000;
-    if (path === 'apps/api/test/flights-match-scoring.e2e-spec.ts') return 44_000;
-    if (path === 'docs/security/dependency-advisories.md') return 30_000;
-  }
-  if (/^\.agents\/skills\/[^/]+\/.+\.md$/.test(path)) return 50_000;
-  if (/^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)) return 50_000;
-  if (/^\.specify\/scripts\/powershell\/[^/]+\.ps1$/.test(path)) return 40_000;
-  return LIMIT_BYTES;
-}
-const LOCKFILES = new Set(['bun.lock', 'bun.lockb', 'npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'uv.lock', 'yarn.lock']);
+export { stagedLimit } from './file-size-policy.mjs';
 
 function formatNumber(value) {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -45,19 +30,6 @@ function parseRawDiff(raw) {
     }
   }
   return entries;
-}
-
-function isExcluded(path) {
-  const parts = path.toLowerCase().split('/');
-  const basename = parts.at(-1);
-  return (
-    LOCKFILES.has(basename) ||
-    parts.join('/') === 'config/secret-scan-exemptions.json' ||
-    ['tests', 'specs'].includes(parts[0]) ||
-    parts.includes('node_modules') ||
-    ['dist', 'coverage'].includes(parts[0]) ||
-    /\.(?:generated|g)\.[^.]+$/.test(basename)
-  );
 }
 
 function stagedDiff(root) {
@@ -159,30 +131,43 @@ function parseArgs(args) {
 }
 
 export async function checkStagedFileSize(root) {
-  const staged = parseRawDiff(stagedDiff(root)).filter(({ path }) => !isExcluded(path));
+  const staged = parseRawDiff(stagedDiff(root))
+    .map(entry => ({ ...entry, policy: classifyFile(entry.path, entry.status) }))
+    .filter(entry => entry.policy.category !== 'excluded');
   const mergeParents = staged.length ? mergeParentBlobSignatures(root) : null;
   // Renames and resolutions can change paths; an exact parent mode and blob is the approved identity.
   const entries = mergeParents ? staged.filter(({ mode, oid }) => !mergeParents.has(`${mode}:${oid}`)) : staged;
   const sizes = objectSizes(root, entries);
   const oversized = [];
+  const warnings = [];
   for (let index = 0; index < entries.length; index += 1) {
-    const limit = stagedLimit(entries[index].path, entries[index].status);
-    if (sizes[index] <= BigInt(limit)) continue;
-    if (await hasNulByte(root, entries[index].oid)) continue;
-    oversized.push({ path: entries[index].path, size: sizes[index].toString(), limit });
+    const { path, oid, policy } = entries[index];
+    const severity = sizeSeverity(policy, sizes[index]);
+    if (severity !== 'blocker' && severity !== 'warning') continue;
+    if (policy.category !== 'context' && await hasNulByte(root, oid)) continue;
+    const findings = severity === 'warning' ? warnings : oversized;
+    findings.push({ path, size: sizes[index].toString(), limit: policy.limit });
   }
-  return { entries: entries.length, oversized };
+  return { entries: entries.length, oversized, warnings };
+}
+
+function printFiles(files) {
+  for (const file of files) console.error(`- ${JSON.stringify(file.path)} (${formatNumber(file.size)} bytes) limit ${formatNumber(file.limit)}`);
 }
 
 async function main() {
   const values = parseArgs(process.argv.slice(2));
   const root = resolve(values['--root'] ?? git(process.cwd(), ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim());
   const result = await checkStagedFileSize(root);
+  if (result.warnings.length) {
+    console.error('Warning: large test files. Group tests by observable behavior without deleting coverage.');
+    printFiles(result.warnings);
+  }
   if (result.oversized.length) {
     console.error(
       `Staged implementation files exceed ${formatNumber(LIMIT_BYTES)} bytes or their workflow limit:`,
     );
-    for (const file of result.oversized) console.error(`- ${JSON.stringify(file.path)} (${formatNumber(file.size)} bytes) limit ${formatNumber(file.limit)}`);
+    printFiles(result.oversized);
     console.error('Split each file along a cohesive responsibility into smaller modules, keep a small entry point, stage the split, then rerun `pnpm run check:staged-size`.');
     process.exitCode = 1;
     return;

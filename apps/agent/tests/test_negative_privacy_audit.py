@@ -135,7 +135,7 @@ def test_trusted_snapshot_serialization_and_projection_zero_leakage():
         "userId": "usr_privacy_scanner_001",
         "sessionId": "ses_privacy_scanner_002",
         "createdAt": now,
-        "expiresAt": datetime(2026, 12, 31, 23, 59, 59, tzinfo=timezone.utc),
+        "expiresAt": now + timedelta(hours=1),
         "selectionAttestation": "sel_v1_mock_attestation_hash",
         "fingerprint": "mock_fingerprint_hash_abc",
         "results": [
@@ -211,7 +211,7 @@ async def test_trusted_snapshot_repository_redis_operations():
         userId="usr_abc",
         sessionId="ses_xyz",
         createdAt=now,
-        expiresAt=datetime(2026, 12, 31, 23, 59, 59, tzinfo=timezone.utc),
+        expiresAt=now + timedelta(hours=1),
         selectionAttestation="sel_v1_mock",
         fingerprint="fp_mock",
         results=[
@@ -231,12 +231,14 @@ async def test_trusted_snapshot_repository_redis_operations():
     )
 
     mock_redis.eval.return_value = 1
-    await repo.save_snapshot(snapshot)
+    assert await repo.save_snapshot(snapshot)
     mock_redis.eval.assert_awaited_once()
     saved_key = mock_redis.eval.call_args[0][2]
-    saved_payload = mock_redis.eval.call_args[0][4]
+    saved_payload, _, ttl = mock_redis.eval.call_args.args[5:]
     assert saved_key == "chat:snapshot:usr_abc:ses_xyz"
     assert isinstance(saved_payload, str)
+    assert TrustedSearchSnapshot.model_validate_json(saved_payload) == snapshot
+    assert 0 < ttl <= 3600
 
 
 # ============================================================================

@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Run the context command on clean and synthetic repositories. Check every tracked regular context file recursively, including optional pages. Use index bytes independent of newline conversion. Accept 20,000 and fail at 20,001 with path, size and limit even on unchanged files. Fail on unreadable index data.
-- [ ] Prove test names, generated suffixes and nested folders cannot bypass the cap. Large files outside context do not trigger it. Cover missing required pages and broken local navigation with negative tests.
-- [ ] Document splitting by task, preserving canonical headings and incoming links. Demonstrate direct routes from the index to planning and code standards without requiring unrelated guides. Avoid duplicating guidance.
+- [x] Run the context command on clean and synthetic repositories. Check every tracked regular context file recursively, including optional pages. Use index bytes independent of newline conversion. Accept 20,000 and fail at 20,001 with path, size and limit even on unchanged files. Fail on unreadable index data.
+- [x] Prove test names, generated suffixes and nested folders cannot bypass the cap. Large files outside context do not trigger it. Cover missing required pages and broken local navigation with negative tests.
+- [x] Document splitting by task, preserving canonical headings and incoming links. Demonstrate direct routes from the index to planning and code standards without requiring unrelated guides. Avoid duplicating guidance.
 
 ## Ownership and verification
 

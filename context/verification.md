@@ -17,6 +17,12 @@ Write one observable outcome for each acceptance criterion. Name the actor, init
 | A refactor preserves behavior | Compare the same cases before and after. Include failure paths, ordering and side effects. For moved tests, compare discovered cases and check runner selection. | A green run can hide a suite that stopped being discovered. |
 | Agent instructions or tooling work | Run the context validator and exercise the documented command in a disposable checkout, including its refusal path when relevant. | Valid links alone cannot establish command behavior. |
 
+## Check file size before staging
+
+Run `pnpm run check:file-size -- <paths...>` from the repository root to estimate working file sizes before Git filters and newline conversion. Every requested path shows its size and growth, including files below the advisory threshold and excluded files with their reasons. Run `pnpm run check:file-size -- --tracked` to list only advisories, warnings and blockers using exact index measurements. Add `--json` to the tracked command for every regular file, exclusion reasons and counts. Both modes are read-only. Growth compares bytes at the same path in HEAD, starting from zero for new destinations.
+
+The report shows an advisory at 18,000 bytes for default-limit implementation and context. Above 20,000 bytes, split those files by responsibility. Large tests only warn. Keep coverage and group related cases. The inventory includes unchanged paths and exact merge reuse, even when the hook would skip them. Findings exit successfully. Invalid arguments and failed reads exit nonzero. Run `pnpm run check:staged-size` for the staged decision.
+
 ## Worked example · cancellation timeout
 
 With a synthetic booking and controlled providers, make the supplier time out after receiving cancellation. Check the returned outcome, reload the booking and inspect the payment simulator for zero refund attempts. Then simulate confirmed cancellation and replay the same recovery event. Check the resulting obligation and verify that replay creates no duplicate reimbursement. Report which dependencies were simulated. Keep external booking and payment effects disabled.

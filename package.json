@@ -31,6 +31,7 @@
     "setup:hooks": "node scripts/agents/install-git-hooks.mjs",
     "check:dependency-install": "pnpm install --frozen-lockfile",
     "validate:runtime": "pnpm run build:shared && pnpm --filter @api/backend exec prisma generate && pnpm run lint:types && pnpm exec eslint \"apps/api/**/*.ts\" \"packages/shared/**/*.ts\" --max-warnings 0 && pnpm --filter @web/frontend lint && pnpm --filter @api/backend exec tsc --noEmit && pnpm --filter @web/frontend typecheck",
+    "check:file-size": "node scripts/ci/file-size-report.mjs",
     "check:staged-size": "node scripts/ci/check-staged-file-size.mjs",
     "check:skills": "node scripts/ci/skill-trees.mjs check",
     "sync:skills": "node scripts/ci/skill-trees.mjs sync",

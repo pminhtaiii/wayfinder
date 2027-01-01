@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Pin current public normalizer and search results before extraction with synthetic matching live and stored offers. Compare identifiers, travel durations, local hours, cabin, carrier and passenger mapping where present, preserving representation-specific differences.
-- [ ] Assert exact pre-change outcomes for missing segments, impossible dates, offsets, overnight travel, malformed durations and missing optional fields. Preserve rejection reasons, omissions and null results including intentionally different handling.
-- [ ] Keep live validation and stored interpretation separate. Share only equivalent travel rules. Existing callers and exports stay compatible, no provider traffic occurs and every edited implementation file passes the staged check.
+- [x] Pin current public normalizer and search results before extraction with synthetic matching live and stored offers. Compare identifiers, travel durations, local hours, cabin, carrier and passenger mapping where present, preserving representation-specific differences.
+- [x] Assert exact pre-change outcomes for missing segments, impossible dates, offsets, overnight travel, malformed durations and missing optional fields. Preserve rejection reasons, omissions and null results including intentionally different handling.
+- [x] Keep live validation and stored interpretation separate. Share only equivalent travel rules. Existing callers and exports stay compatible, no provider traffic occurs and every edited implementation file passes the staged check.
 
 ## Ownership and verification
 

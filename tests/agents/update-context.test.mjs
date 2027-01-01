@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,11 +25,14 @@ async function fixture(t) {
     join(root, 'context/progress_checker.md'),
     `# Implementation Status\n\n## Status meanings\n\n| Status | Meaning |\n|---|---|\n${definitions}\n\n## Repository observations\n\n| Area | Status | Implementation / inspected paths | Verification evidence | Inspected revision |\n|---|---|---|---|---|\n| Helpers | \`IMPLEMENTED_UNVERIFIED\` | scripts/agents/ | Old evidence | abc1234 |\n`,
   );
+  const git = (...args) => execFileSync('git', args, { cwd: root, windowsHide: true });
+  git('init', '--quiet');
+  git('add', '--', 'AGENTS.md', 'context', 'docs');
   const updates = [{ file: 'context/architecture.md', sha256: hash(source), edits: [{ oldText: 'Planned runtime.', newText: 'Implemented boundary; verification remains incomplete.' }] }];
   const plan = join(root, 'updates.json');
   const run = (apply = false, env = process.env) =>
     spawnSync(process.execPath, [fileURLToPath(cli), '--root', root, '--updates', plan, ...(apply ? ['--apply'] : [])], { encoding: 'utf8', windowsHide: true, env });
-  return { root, source, updates, run, save: () => writeFile(plan, JSON.stringify({ updates })) };
+  return { root, source, updates, git, run, save: () => writeFile(plan, JSON.stringify({ updates })) };
 }
 
 test('preview is read-only; apply updates architecture and progress while preserving their format', async t => {
@@ -46,6 +49,49 @@ test('preview is read-only; apply updates architecture and progress while preser
   assert.equal(await readFile(join(f.root, 'context/architecture.md'), 'utf8'), f.source.replace('Planned runtime.', 'Implemented boundary; verification remains incomplete.'));
   assert.equal(await readFile(path, 'utf8'), progress.replace('Old evidence', 'CLI test passed; tests/agents/update-context.test.mjs'));
   assert.notEqual(f.run(true).status, 0, 'reusing stale edits must fail');
+});
+
+test('apply checks proposed UTF-8 bytes before writing any page in the batch', async t => {
+  const f = await fixture(t);
+  const file = 'context/README.md';
+  const path = join(f.root, file);
+  const source = (await readFile(path, 'utf8')).padEnd(19_990, 'x');
+  await writeFile(path, source);
+  f.git('add', '--', file);
+  const index = f.git('write-tree');
+  const edit = { oldText: 'Progress', newText: 'Progress' + 'é'.repeat(10) };
+  f.updates.push({ file, sha256: hash(source), edits: [edit] });
+  await f.save();
+
+  const blocked = f.run(true);
+  assert.equal(blocked.status, 1, blocked.stderr);
+  assert.match(blocked.stderr, /context\/README\.md.*20010.*20000/);
+  assert.equal(await readFile(join(f.root, 'context/architecture.md'), 'utf8'), f.source);
+  assert.equal(await readFile(path, 'utf8'), source);
+  assert.deepEqual(f.git('write-tree'), index);
+
+  edit.newText = 'Progress' + 'é'.repeat(5);
+  await f.save();
+  const exact = f.run(true);
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.equal((await readFile(path)).length, 20_000);
+  assert.deepEqual(f.git('write-tree'), index);
+});
+
+test('apply rolls back when an oversized indexed page has a smaller working copy', async t => {
+  const f = await fixture(t);
+  const path = join(f.root, 'context/optional.txt');
+  await writeFile(path, 'x'.repeat(20_001));
+  f.git('add', '--', 'context/optional.txt');
+  await writeFile(path, 'short unstaged edit');
+  await f.save();
+
+  const result = f.run(true);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /context\/optional\.txt.*20001.*20000/);
+  assert.equal(await readFile(join(f.root, 'context/architecture.md'), 'utf8'), f.source);
+  assert.equal(await readFile(path, 'utf8'), 'short unstaged edit');
+  assert.equal(f.git('show', ':context/optional.txt').length, 20_001);
 });
 
 test('invalid links roll back every file written by the run', async t => {

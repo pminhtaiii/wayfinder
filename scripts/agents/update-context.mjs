@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LIMIT_BYTES } from '../ci/file-size-policy.mjs';
 import { atomicWrite, withLock } from './agent-store.mjs';
 
 const usage = `Usage: node scripts/agents/update-context.mjs --updates <edits.json> [--apply] [--root <checkout>]
@@ -95,6 +96,13 @@ async function run(args) {
     }
     if (!options['--apply'])
       return console.log(JSON.stringify({ applied: false, files: pending.map(({ file, source, content }) => ({ file, before: hash(source), after: hash(content), content })) }, null, 2));
+    // The repository check sees the index, while these edits remain unstaged.
+    for (const { file, content } of pending) {
+      const bytes = Buffer.byteLength(content);
+      if (bytes > LIMIT_BYTES) {
+        throw new Error(`${file}: proposed ${bytes} bytes exceeds the ${LIMIT_BYTES}-byte context limit. Split the page by task.`);
+      }
+    }
     const written = [];
     try {
       for (const entry of pending) {
