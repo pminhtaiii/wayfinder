@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** pending-dependencies
+**Status:** in-progress
 
 [Stories 5](../spec.md) · [Decisions and prerequisites](../contracts/decisions.md) · [Verification protocol](../plan.md)
 
