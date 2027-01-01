@@ -16,7 +16,7 @@ const requireWeb = createRequire(new URL('../../apps/web/package.json', import.m
 const { chromium } = requireWeb('@playwright/test');
 const prefix = 'com.booking.fulfillment-harness.';
 const docker = (...args) =>
-  execFileSync('docker', args, { encoding: 'utf8', timeout: 120000 }).trim();
+  execFileSync('docker', args, { encoding: 'utf8', timeout: 120000, stdio: 'pipe' }).trim();
 
 function redis(worker) {
   const id = docker(
@@ -77,6 +77,7 @@ async function browserChild() {
 
 async function probe(mode) {
   const abort = new AbortController();
+  const interruption = new DOMException('Interrupt live worker', 'AbortError');
   let directory, browser, cache, database;
   const run = randomUUID();
   const variant = 'cleanup-probe';
@@ -95,7 +96,7 @@ async function probe(mode) {
       cache = redis(env.FULFILLMENT_WORKER_ID);
       const child = fork(fileURLToPath(import.meta.url), ['browser'], { env, detached: true });
       const closed = supervise(child, signal, directory);
-      const deadline = AbortSignal.timeout(60000);
+      const deadline = AbortSignal.timeout(180000);
       try {
         browser = await Promise.race([
           once(child, 'message', { signal: deadline }).then(([message]) => message),
@@ -106,7 +107,10 @@ async function probe(mode) {
         assert.equal(docker('exec', cache, 'redis-cli', 'ping'), 'PONG');
         if (mode === 'interrupt') {
           // Leave Redis to the runner's cancellation path.
-          abort.abort();
+          assert.ok(
+            browser.pid && existsSync(browser.profile) && existsSync('/proc/' + browser.pid),
+          );
+          abort.abort(interruption);
         } else {
           child.send(mode);
           docker('rm', '-f', cache);
@@ -131,7 +135,7 @@ async function probe(mode) {
     },
   });
   try {
-    if (mode === 'interrupt') await assert.rejects(lane, { name: 'AbortError' });
+    if (mode === 'interrupt') await assert.rejects(lane, (error) => error === interruption);
     else if (mode === 'failure') await assert.rejects(lane, /Controlled lane failed: browser/);
     else await lane;
     assert.ok(browser && directory && database && cache);

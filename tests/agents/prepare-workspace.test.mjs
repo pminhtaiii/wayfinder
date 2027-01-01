@@ -127,6 +127,27 @@ test('rejects wrong tool versions and escaped mutable outputs before installatio
   assert.deepEqual(commands, []);
 });
 
+for (const redirectedPackage of [false, true]) {
+  const label = redirectedPackage ? 'client package' : 'pnpm generated directory';
+  test('refuses a linked external ' + label + ' before Prisma generation', (t) => {
+    const { root, commands, prepare, put } = fixture(t);
+    const modules = redirectedPackage ? '../peer' : 'node_modules/.pnpm/mock/node_modules';
+    const client = modules + '/@prisma/client';
+    put(client + '/index.js');
+    mkdirSync(join(root, 'apps/api/node_modules/@prisma'), { recursive: true });
+    symlinkSync(join(root, client), join(root, 'apps/api/node_modules/@prisma/client'), 'junction');
+    if (!redirectedPackage) {
+      put('../peer/client/default.js');
+      symlinkSync(join(root, '../peer'), join(root, modules, '.prisma'), 'junction');
+    }
+    assert.throws(() => prepare(), /External Prisma package|Linked Prisma output/);
+    assert.equal(
+      commands.some((command) => command.endsWith('prisma generate')),
+      false,
+    );
+  });
+}
+
 test('parent Prisma resolution cannot satisfy a missing generated client', (t) => {
   const { prepare, run, put } = fixture(t);
   put('../node_modules/.prisma/client/default.js', 'exports.PrismaClient = class {};');

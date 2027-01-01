@@ -24,6 +24,7 @@ function execute(bin, args, root) {
     env: {
       ...process.env,
       NODE_TEST_CONTEXT: undefined,
+      PRISMA_SKIP_POSTINSTALL_GENERATE: '1',
       UV_PROJECT_ENVIRONMENT: join(root, '.venv'),
     },
     encoding: 'utf8',
@@ -54,12 +55,12 @@ function checkOutputs(root) {
     '.venv',
     'node_modules',
     'apps/agent/node_modules',
-    'apps/agent/node_modules',
+    'node_modules/.prisma/client',
+    'apps/api/node_modules/.prisma/client',
     'apps/api/node_modules',
     'apps/web/node_modules',
     'packages/shared/node_modules',
     'packages/shared/dist',
-    focused,
     focused,
   ]) {
     let path = root;
@@ -67,6 +68,21 @@ function checkOutputs(root) {
       path = join(path, part);
       if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
         throw Error('Linked workspace output: ' + name);
+    }
+  }
+}
+
+function checkPrismaDestination(root) {
+  const api = createRequire(join(root, 'apps/api/package.json'));
+  const client = realpathSync(api.resolve('@prisma/client'));
+  if (!client.startsWith(root + sep)) throw Error('External Prisma package in API checkout');
+  // pnpm links the package to its own node_modules under .pnpm.
+  const modules = resolve(dirname(client), '../..');
+  if (!modules.startsWith(root + sep)) throw Error('External Prisma output directory');
+  const output = join(modules, '.prisma');
+  for (const path of [output, join(output, 'client')]) {
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw Error('Linked Prisma output directory');
     }
   }
 }
@@ -146,6 +162,7 @@ export function prepareWorkspace({
   ) {
     throw Error('Missing shared build outputs');
   }
+  checkPrismaDestination(root);
   const generate = install || previous.prisma !== prisma || !localPrisma(root);
   if (generate) pnpm('--filter', '@api/backend', 'exec', 'prisma', 'generate');
   if (!localPrisma(root)) throw Error('Missing or external Prisma client in API checkout');
