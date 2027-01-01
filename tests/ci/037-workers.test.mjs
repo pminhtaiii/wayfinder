@@ -23,6 +23,7 @@ function controlled(index, inspect) {
     readConfig: () => ({ testTimeout: 180000 }),
     active: () => running,
     docker(op, ...args) {
+      if (op === 'ps') return '';
       if (op === 'run') {
         assert.ok(args.includes('127.0.0.1::5432'));
         running = true;
@@ -183,4 +184,59 @@ test('selected workers load the loopback guard before any provider access', asyn
     assert.equal(probe.status, 0);
   });
   await runWorker({ ...options, lane: 'timeout', partition: 0 }, runtime);
+});
+
+test('interrupt reclaims only Redis owned by the execution and successful leaks still fail', async () => {
+  const labels = new Set();
+  for (const scenario of ['abort', 'leak', 'foreign', 'other worker', 'stuck']) {
+    const controller = new AbortController();
+    const redis = 'a'.repeat(64);
+    let token;
+    let removed = false;
+    let verified = false;
+    const runtime = controlled(1, ({ env }) => {
+      token = env.FULFILLMENT_WORKER_ID;
+      assert.match(token, /^[a-f0-9]{32}$/);
+      labels.add(token);
+      if (scenario === 'abort') controller.abort();
+    });
+    const postgres = runtime.docker;
+    runtime.signal = controller.signal;
+    runtime.docker = (op, ...args) => {
+      if (op === 'ps') {
+        assert.ok(args.includes('label=com.booking.fulfillment-harness.worker=' + token));
+        if (removed) verified = true;
+        return removed && scenario !== 'stuck' ? '' : redis;
+      }
+      if (op === 'inspect') {
+        assert.equal(args.at(-1), redis);
+        return JSON.stringify({
+          'com.booking.fulfillment-harness.worker': scenario === 'other worker' ? 'other' : token,
+          'com.booking.fulfillment-harness.owner':
+            scenario === 'foreign' ? 'peer' : 'fulfillment-harness-driver',
+        });
+      }
+      if (op === 'rm') {
+        assert.deepEqual(args, ['--force', redis]);
+        removed = true;
+        return redis;
+      }
+      return postgres(op, ...args);
+    };
+    const expected = {
+      abort: /abort/i,
+      leak: /leak/,
+      foreign: /ownership/,
+      'other worker': /ownership/,
+      stuck: /cleanup/,
+    };
+    await assert.rejects(
+      runWorker({ ...options, lane: 'browser', partition: 0 }, runtime),
+      expected[scenario],
+    );
+    assert.equal(runtime.active(), false);
+    assert.equal(removed, !['foreign', 'other worker'].includes(scenario));
+    assert.equal(verified, removed);
+  }
+  assert.equal(labels.size, 5);
 });

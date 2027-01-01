@@ -53,7 +53,7 @@ function preflight(exists, readConfig) {
 function localDocker(...args) {
   const result = spawnSync('docker', args, {
     encoding: 'utf8',
-    timeout: 120000,
+    timeout: ['ps', 'inspect', 'rm'].includes(args[0]) ? 15000 : 120000,
     windowsHide: true,
   });
   if (result.status !== 0 || result.error) throw Error('Controlled PostgreSQL operation failed');
@@ -231,6 +231,28 @@ function readEvidence(file) {
   }
 }
 
+function cleanupWorkerRedis(docker, worker, signal) {
+  const label = 'com.booking.fulfillment-harness.worker';
+  const list = () =>
+    docker('ps', '--all', '--quiet', '--no-trunc', '--filter', 'label=' + label + '=' + worker);
+  const output = list();
+  if (!output) return;
+  const ids = output.split(/\r?\n/);
+  for (const id of ids) {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw Error('Invalid Redis container identity');
+    const labels = JSON.parse(docker('inspect', '--format', '{{json .Config.Labels}}', id));
+    if (
+      labels?.[label] !== worker ||
+      labels['com.booking.fulfillment-harness.owner'] !== 'fulfillment-harness-driver'
+    ) {
+      throw Error('Redis worker ownership mismatch');
+    }
+  }
+  docker('rm', '--force', ...ids);
+  if (list()) throw Error('Redis worker cleanup failed');
+  if (!signal?.aborted) throw Error('Controlled lane leaked Redis containers');
+}
+
 async function controlled(
   {
     exists = existsSync,
@@ -259,11 +281,19 @@ async function controlled(
             }
           }
           signal?.throwIfAborted();
-          const exit = await launch(lane, args, {
-            cwd: lane === 'browser' ? web : api,
-            env,
-            signal,
-          });
+          // Retries may share a manifest identity, but must never share cleanup authority.
+          const worker = variants ? randomBytes(16).toString('hex') : undefined;
+          if (worker) env.FULFILLMENT_WORKER_ID = worker;
+          let exit;
+          try {
+            exit = await launch(lane, args, {
+              cwd: lane === 'browser' ? web : api,
+              env,
+              signal,
+            });
+          } finally {
+            if (worker) cleanupWorkerRedis(docker, worker, signal);
+          }
           signal?.throwIfAborted();
           if (exit !== 0) throw Error('Controlled lane failed: ' + lane);
           const evidence = readEvidence(env.FULFILLMENT_EVIDENCE);
