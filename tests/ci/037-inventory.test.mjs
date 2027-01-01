@@ -61,3 +61,33 @@ test('custom checkout, protected selectors and new contributor tests map to actu
   );
   assert.ok(!report.issues.some(({ kind }) => kind === 'collection-failed' || kind === 'empty'));
 });
+
+test('a partial selection must account for every case across all commands', () => {
+  const file = 'a';
+  const a = { file, ids: ['one', 'two'] };
+  const first = { ...selection, files: [{ file, ids: ['one'] }] };
+  const second = { ...selection, command: 'other', files: [{ file, ids: ['two'] }] };
+  assert.deepEqual(compareInventory([a], [first]).issues, [
+    { kind: 'uncollected', file, ids: ['two'] },
+  ]);
+  assert.deepEqual(compareInventory([a], [first, second]).issues, []);
+});
+
+test('runtime IDs retain their own identity while accounting for source cases', () => {
+  const file = 'tests/test_a.py';
+  const sourceCases = { file, ids: ['test_1', 'test_2'] };
+  const first = {
+    ...selection,
+    files: [{ file, ids: ['test_1[a]', 'test_1[b]'], sourceIds: ['test_1', 'test_1'] }],
+  };
+  const second = {
+    ...selection,
+    files: [{ file, ids: ['test_2'], sourceIds: ['test_2'] }],
+  };
+  assert.deepEqual(compareInventory([sourceCases], [first]).issues, [
+    { kind: 'uncollected', file, ids: ['test_2'] },
+  ]);
+  const report = compareInventory([sourceCases], [first, second]);
+  assert.deepEqual(report.issues, []);
+  assert.deepEqual(report.tests[0].selections[0].ids, first.files[0].ids);
+});
