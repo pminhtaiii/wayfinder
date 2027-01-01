@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,12 +7,12 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (file) => readFileSync(resolve(root, file), 'utf8');
 const json = (file) => JSON.parse(read(file));
 
-function execute(command, args, cwd = root, env = {}) {
+function execute(command, args, cwd = root, env = {}, timeout = 120000) {
   return execFileSync(command, args, {
     cwd,
     encoding: 'utf8',
     windowsHide: true,
-    timeout: 120000,
+    timeout,
     maxBuffer: 16 * 1024 * 1024,
     env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -33,8 +33,12 @@ export function discover() {
     const text = read(file);
     const ids = [];
     const skipped = [];
+    let suite;
     for (const [i, line] of text.split('\n').entries()) {
-      if (/^\s*(?:(?:async )?def test_|(?:test|it)(?:\.\w+)*\s*\()/.test(line))
+      if (/^\S/.test(line)) suite = line.match(/^class (Test\w*)\b/)?.[1];
+      const py = line.match(/^(\s*)(?:async )?def (test_\w+)\s*\(/);
+      if (py && (suite || !py[1])) ids.push([suite, py[2]].filter(Boolean).join('::'));
+      if (/^\s*(?:test|it)(?:\.(?:only|skip|fixme|each))?\s*\(/.test(line))
         ids.push(file + ':' + (i + 1));
       if (/^\s*(?:(?:test|describe|it)(?:\.describe)?\.skip\(|@pytest\.mark\.skip\b)/.test(line))
         skipped.push(i + 1);
@@ -55,7 +59,8 @@ function approved(issue, rules, today) {
       rule.expiry > today &&
       /^\d{4}-\d{2}-\d{2}$/.test(rule.expiry) &&
       JSON.stringify(issue.commands) === JSON.stringify(rule.commands) &&
-      JSON.stringify(issue.lines) === JSON.stringify(rule.lines),
+      JSON.stringify(issue.lines) === JSON.stringify(rule.lines) &&
+      JSON.stringify(issue.ids) === JSON.stringify(rule.ids),
   );
 }
 
@@ -83,10 +88,17 @@ export function compareInventory(
     const matches = selections
       .filter((row) => row.events.length)
       .flatMap(({ command, events, files }) =>
-        files.filter((entry) => entry.file === file).map(({ ids }) => ({ command, events, ids })),
+        files
+          .filter((entry) => entry.file === file)
+          .map(({ ids, sourceIds }) =>
+            sourceIds ? { command, events, ids, sourceIds } : { command, events, ids },
+          ),
       );
     if (!matches.length) flag({ kind: 'orphan', file });
-    if (matches.some(({ ids }) => !ids.length)) flag({ kind: 'uncollected', file });
+    const collected = new Set(matches.flatMap(({ ids, sourceIds }) => sourceIds ?? ids));
+    const missing = source.ids.filter((id) => !collected.has(id));
+    if (matches.length && (missing.length || matches.some(({ ids }) => !ids.length)))
+      flag({ kind: 'uncollected', file, ids: missing });
     if (skipped.length) flag({ kind: 'skip', file, lines: skipped });
     const overlap = matches.filter((a, i) =>
       matches.some(
@@ -119,17 +131,23 @@ function workflows() {
 }
 
 function nodePaths(script, dir, sources) {
-  const paths = script.split(/\s+/).filter((token) => /\.(?:[cm]?[jt]s)$/.test(token));
-  return sources.filter(({ file }) =>
-    paths.some((token) => {
-      const path = (dir ? dir + '/' : '') + token.replace(/^dist\/(.+)\.js$/, 'src/$1.ts');
-      if (!path.includes('*')) return file === path;
-      const [prefix, suffix] = path.split('*');
-      return (
-        file.startsWith(prefix) && file.endsWith(suffix) && !file.slice(prefix.length).includes('/')
-      );
-    }),
-  );
+  // Node has no list-only switch. Expand the package command independently,
+  // without importing test modules or running their top-level side effects.
+  const args = script.split(/\s+--test\s+/)[1];
+  if (!args) throw Error('Missing Node test selection');
+  const selected = new Set();
+  for (const token of args.split(/\s+/)) {
+    const path = (dir ? dir + '/' : '') + token.replace(/^dist\/(.+)\.js$/, 'src/$1.ts');
+    if (!path.includes('*')) selected.add(path);
+    else {
+      const [base, suffix] = path.split('*');
+      if (!base.endsWith('/')) throw Error('Unsupported test glob');
+      for (const name of readdirSync(resolve(root, base))) {
+        if (name.endsWith(suffix)) selected.add(base + name);
+      }
+    }
+  }
+  return sources.filter(({ file }) => selected.has(file));
 }
 
 function jestFiles({ jest, paths }, sources, live) {
@@ -164,7 +182,12 @@ function jestFiles({ jest, paths }, sources, live) {
 
 // Collection never starts browsers or services. Use synthetic loopback settings
 // for config guards and keep framework output (including environment) private.
-function browserFiles({ playwright, match, lane }, sources, live) {
+function browserFiles({ playwright, match, lane, command }, sources, live) {
+  if (command.includes('test:checkout')) {
+    const checkout = json('apps/web/package.json').scripts['test:checkout'];
+    if (!checkout.split(/\s+/).includes('--config=' + playwright))
+      throw Error('Checkout collection differs from workflow');
+  }
   const names = lane ? Object.keys(json('scripts/ci/e2e-journeys.json')[lane]) : [];
   if (!live)
     return sources.filter(({ file }) => {
@@ -195,13 +218,15 @@ function browserFiles({ playwright, match, lane }, sources, live) {
   function visit(suite) {
     for (const spec of suite.specs ?? []) {
       const file = relative(root, resolve(report.config.rootDir, spec.file)).replaceAll('\\', '/');
-      if (!groups.has(file)) groups.set(file, []);
-      groups.get(file).push(spec.id);
+      if (!groups.has(file)) groups.set(file, { file, ids: [], sourceIds: [] });
+      const group = groups.get(file);
+      group.ids.push(spec.id);
+      group.sourceIds.push(file + ':' + spec.line);
     }
     suite.suites?.forEach(visit);
   }
   visit(report);
-  return [...groups].map(([file, ids]) => ({ file, ids }));
+  return [...groups.values()];
 }
 
 function pythonFiles(marker, sources, live) {
@@ -211,20 +236,20 @@ function pythonFiles(marker, sources, live) {
         file.startsWith('apps/agent/tests/') &&
         (marker === 'redis_integration') === read(file).includes('redis_integration'),
     );
-  const listing = execute('uv', [
-    'run',
-    '--locked',
-    '--package',
-    'agent',
-    'pytest',
-    'apps/agent/tests',
-    '--collect-only',
-    '-q',
-    '-o',
-    'addopts=',
-    '-m',
-    marker,
-  ]);
+  // Require the already-synced workspace environment. No uv wrapper or
+  // installation subprocess survives a cold collection timeout.
+  const python = resolve(
+    root,
+    process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python',
+  );
+  if (!existsSync(python)) throw Error('Run uv sync --locked --package agent before collection');
+  const listing = execute(
+    python,
+    ['-m', 'pytest', 'apps/agent/tests', '--collect-only', '-q', '-o', 'addopts=', '-m', marker],
+    root,
+    { PYTHONUTF8: '1' },
+    600000,
+  );
   const files = new Map();
   for (const line of listing.split(/\r?\n/)) {
     const [path, ...id] = line.replaceAll('\\', '/').split('::');
@@ -233,7 +258,11 @@ function pythonFiles(marker, sources, live) {
     if (!files.has(file)) files.set(file, []);
     files.get(file).push(id.join('::'));
   }
-  return [...files].map(([file, ids]) => ({ file, ids }));
+  return [...files].map(([file, ids]) => ({
+    file,
+    ids,
+    sourceIds: ids.map((id) => id.split('[')[0]),
+  }));
 }
 
 function select(rule, sources, live) {
