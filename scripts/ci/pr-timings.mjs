@@ -29,11 +29,22 @@ export function measureTrial(trial, requiredNames, mode = 'observed') {
   for (const run of trial.workflows) {
     check(run.head_sha === trial.sha && run.jobs.length > 0);
     const created = timestamp(run.created_at);
-    const completed = new Map(run.jobs.map((job) => [job.id, timestamp(job.completed_at)]));
+    // Skipped jobs never acquired a runner. Their timestamps may be null or
+    // synthetic, and must not delay a downstream job that lists them in needs.
+    const completed = new Map(
+      run.jobs.map((job) => [
+        job.id,
+        job.conclusion === 'skipped' ? created : timestamp(job.completed_at),
+      ]),
+    );
     const start = mode === 'modeled' ? created : origin;
     for (const job of run.jobs) {
       check(Number.isSafeInteger(job.id) && job.id > 0 && !ids.has(job.id));
       ids.add(job.id);
+      if (job.conclusion === 'skipped') {
+        check(!requiredNames.includes(job.name));
+        continue;
+      }
       const began = timestamp(job.started_at);
       const ended = completed.get(job.id);
       // Optional dependency IDs come from the workflow graph. Report the longest
@@ -170,7 +181,10 @@ function compare({ mode, width, requiredNames, benchmarkNames, pairs, superseded
     retries: 0,
   };
   for (const row of superseded) {
-    const names = row.workflows.flatMap((run) => run.jobs.map((job) => job.name));
+    const names = row.workflows.flatMap((run) =>
+      run.jobs.filter((job) => job.conclusion !== 'skipped').map((job) => job.name),
+    );
+    if (!names.length) continue;
     const past = measureTrial(row, [...new Set(names)]);
     for (const key of ['runnerMinutes', 'cancellations', 'failures', 'retries'])
       retired[key] += past[key];
