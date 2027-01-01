@@ -1,7 +1,32 @@
+import { execFileSync } from 'node:child_process';
 import { readFile, readdir, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+
+const contextLimit = 20_000;
+
+function checkContextSizes(root) {
+  // Git resolves objectsize against index blobs before checkout filters and CRLF conversion.
+  const entries = execFileSync('git', [
+    'ls-files', '-z', '--format=%(objectmode) %(objectsize) %(stage)%x09%(path)',
+    '--', ':(top,icase)context/',
+  ], { cwd: root, encoding: 'utf8' });
+  const failures = [];
+  for (const entry of entries.split('\0')) {
+    if (!entry) continue;
+    const separator = entry.indexOf('\t');
+    const [mode, size, stage] = entry.slice(0, separator).split(' ');
+    const path = entry.slice(separator + 1);
+    if (separator < 0 || stage !== '0') throw new Error(`Invalid or unmerged context index entry: ${path}`);
+    if (mode !== '100644' && mode !== '100755') continue;
+    if (!/^\d+$/.test(size)) throw new Error(`Cannot read index size for ${path}`);
+    if (Number(size) > contextLimit) {
+      failures.push(`${path}: ${size} bytes exceeds the ${contextLimit}-byte context limit. Split by task and update the index links.`);
+    }
+  }
+  return failures;
+}
 
 const args = process.argv.slice(2);
 if (args.length !== 0 && (args.length !== 2 || args[0] !== '--root')) {
@@ -97,7 +122,7 @@ try {
   for (const entry of await readdir(resolve(root, 'context'), { withFileTypes: true })) {
     if (entry.isFile() && entry.name.endsWith('.md')) files.push(`context/${entry.name}`);
   }
-  const failures = [];
+  const failures = checkContextSizes(root);
   const sources = new Map();
   const localTargets = new Map();
   const localTargetLines = new Map();

@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] Install the real hook in temporary repositories. Commit staged files at 19,999, 20,000 and 20,001 bytes. Only the last blocks for ordinary code and context, including context/tests/case.spec.ts, both tracker spellings, generated names and contract.json. Cover multibyte input and unstaged edits that disagree with the index.
-- [ ] Exercise every test family and both former allowances in the decisions. At 20,001 bytes warn with path, bytes, limit and guidance, then commit successfully. At 20,000 emit no oversize warning. Production helpers, runners and unrelated names containing test stay strict.
-- [ ] On mixed commits list warnings and blockers and leave HEAD unchanged. Verify whitespace errors and Git read failures still fail. Exercise copies and renames in both directions, deletions, exact merge-parent reuse and edited resolutions. Preserve unrelated exceptions and binary cases.
+- [x] Install the real hook in temporary repositories. Commit staged files at 19,999, 20,000 and 20,001 bytes. Only the last blocks for ordinary code and context, including context/tests/case.spec.ts, both tracker spellings, generated names and contract.json. Cover multibyte input and unstaged edits that disagree with the index.
+- [x] Exercise every test family and both former allowances in the decisions. At 20,001 bytes warn with path, bytes, limit and guidance, then commit successfully. At 20,000 emit no oversize warning. Production helpers, runners and unrelated names containing test stay strict.
+- [x] On mixed commits list warnings and blockers and leave HEAD unchanged. Verify whitespace errors and Git read failures still fail. Exercise copies and renames in both directions, deletions, exact merge-parent reuse and edited resolutions. Preserve unrelated exceptions and binary cases.
 
 ## Ownership and verification
 

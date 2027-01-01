@@ -18,7 +18,6 @@ test('workflow size ceilings are bounded and do not exempt implementation files'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const hook = resolve(repoRoot, '.githooks/pre-commit');
-const sizeChecker = resolve(repoRoot, 'scripts/ci/check-staged-file-size.mjs');
 
 async function repository(t) {
   const root = await mkdtemp(join(tmpdir(), 'whitespace-hook-'));
@@ -40,8 +39,9 @@ async function repository(t) {
   await copyFile(hook, join(root, '.githooks/pre-commit'));
   await chmod(join(root, '.githooks/pre-commit'), 0o755);
   await mkdir(join(root, 'scripts/ci'), { recursive: true });
-  await copyFile(sizeChecker, join(root, 'scripts/ci/check-staged-file-size.mjs'));
-  await copyFile(resolve(repoRoot, 'scripts/ci/e2e-policy.mjs'), join(root, 'scripts/ci/e2e-policy.mjs'));
+  for (const name of ['check-staged-file-size.mjs', 'file-size-policy.mjs', 'e2e-policy.mjs']) {
+    await copyFile(join(repoRoot, 'scripts/ci', name), join(root, 'scripts/ci', name));
+  }
   git('config', 'core.hooksPath', '.githooks');
   return { root, env, git, runGit };
 }
