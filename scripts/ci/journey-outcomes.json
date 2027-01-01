@@ -1,0 +1,68 @@
+{
+  "search": {
+    "lane": "booking",
+    "cases": [
+      "system/search-intent.spec.ts / the selected fare and single passenger survive checkout reload for the signed-in owner"
+    ],
+    "visible": "125 USD fare and passenger form",
+    "durable": { "payments": 0, "bookings": 0 },
+    "provider": { "orders": 0, "payments": 0 }
+  },
+  "handoff": {
+    "lane": "replay",
+    "cases": [
+      "system/chat-replay.spec.ts / a reloaded handoff refuses another account and the losing checkout can restart"
+    ],
+    "visible": "Losing checkout displays a recovery alert",
+    "durable": { "intents": 1, "reusableHandoffs": 0 },
+    "provider": { "supplierCalls": 2, "paymentCalls": 0 }
+  },
+  "checkout": {
+    "lane": "booking",
+    "cases": [
+      "system/search-intent.spec.ts / a client-supplied total is rejected before intent creation"
+    ],
+    "visible": "Submission Error",
+    "durable": { "intents": 0 },
+    "provider": { "orders": 0, "payments": 0 }
+  },
+  "payment": {
+    "lane": "browser",
+    "cases": ["A21.declined"],
+    "visible": "Payment was unsuccessful. Please review your booking.",
+    "durable": { "bookings": 0, "successfulPayments": 0 },
+    "provider": { "orders": 0, "captureRequests": 0 }
+  },
+  "fulfillment": {
+    "lane": "browser",
+    "cases": ["A01.confirmed"],
+    "visible": "Booking confirmed.",
+    "durable": { "payment": "SUCCEEDED", "booking": "CONFIRMED" },
+    "provider": { "orders": 1, "captureRequests": 1 }
+  },
+  "refund": {
+    "lane": "booking",
+    "cases": [
+      "system/cancellation-refund.spec.ts / the quoted refund survives reload and replay with a single credit"
+    ],
+    "visible": "Cancelled & Refunded",
+    "durable": { "credits": 1, "amount": 10000, "currency": "USD" },
+    "provider": { "confirmations": 1, "refundEffects": 1 }
+  },
+  "recovery": {
+    "lane": "browser",
+    "cases": ["A03.no-create-lost", "A03.created-lost"],
+    "visible": "Pending while uncertain, then confirmed only for a verified order",
+    "durable": { "dispatchesPerOperation": 1, "operationIdUnchanged": true },
+    "provider": { "A03.no-create-lost": 0, "A03.created-lost": 1 }
+  },
+  "accountIsolation": {
+    "lane": "booking",
+    "cases": [
+      "system/cancellation-refund.spec.ts / a foreign account and an expired quote cannot cancel a confirmed booking"
+    ],
+    "visible": "403 for the foreign account and 400 for the expired quote",
+    "durable": { "booking": "CONFIRMED", "refunds": 0, "obligation": null },
+    "provider": { "quotes": 0, "confirmations": 0, "refundEffects": 0 }
+  }
+}

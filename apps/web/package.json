@@ -13,6 +13,7 @@
     "test:interface": "node scripts/run-playwright.mjs interface",
     "test:checkout": "playwright test --config=tests/playwright.checkout.config.ts",
     "test:route-contracts": "node scripts/run-node-tests.mjs routes",
+    "test:unit": "tsx --test components/dashboard/dashboard-actions.spec.ts components/dashboard/dashboard-search.spec.ts components/search/flight-match-explanations.spec.ts lib/auth-session.spec.ts lib/chatStream.spec.ts lib/chatTrace.spec.ts lib/featureFlags.spec.ts lib/profile.spec.ts lib/server/backend-client.spec.ts lib/server/dashboard.spec.ts lib/server/outcome-response.spec.ts tests/booking-action-card.unit.ts tests/booking-cancellation-quote.unit.ts tests/checkout-handoff-origin.unit.ts tests/checkout-public-config.unit.ts tests/dashboard-routing.unit.ts tests/flight-match-scoring.spec.ts tests/fulfillment-payment-form.unit.ts tests/handoff-bootstrap-acceptance.unit.ts tests/handoff-bootstrap.unit.ts tests/handoff-cookie.unit.mts tests/handoff-credential.unit.ts tests/handoff-form-submission.unit.ts tests/handoff-privacy.unit.ts tests/safe-return-target.unit.ts",
     "test:system": "node scripts/run-playwright.mjs system",
     "test:characterization": "playwright test tests/characterization/ --config=tests/playwright.config.ts",
     "test:compatibility": "tsx --test lib/server/flight-search.spec.ts lib/server/booking-management.spec.ts tests/handoff-checkout-proxy.unit.ts tests/supplier-identity-injection.unit.ts"

@@ -1,3 +1,4 @@
+import { supervise } from './fulfillment-process.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -53,14 +54,14 @@ function preflight(exists, readConfig) {
 function localDocker(...args) {
   const result = spawnSync('docker', args, {
     encoding: 'utf8',
-    timeout: 120000,
+    timeout: ['ps', 'inspect', 'rm'].includes(args[0]) ? 15000 : 120000,
     windowsHide: true,
   });
   if (result.status !== 0 || result.error) throw Error('Controlled PostgreSQL operation failed');
   return result.stdout.trim();
 }
 
-async function withPostgres(docker, work) {
+async function withPostgres(docker, work, signal) {
   const password = randomBytes(24).toString('hex');
   const id = docker(
     'run',
@@ -82,6 +83,7 @@ async function withPostgres(docker, work) {
     if (!/^127\.0\.0\.1:\d+$/.test(address)) throw Error('Controlled database must use loopback');
     const deadline = Date.now() + 90000;
     while (true) {
+      signal?.throwIfAborted();
       try {
         const ready = docker(
           'exec',
@@ -133,6 +135,9 @@ function environment(run, directory, lane, url) {
   }
   return {
     ...env,
+    TMPDIR: directory,
+    TMP: directory,
+    TEMP: directory,
     CI: 'true',
     NODE_ENV: 'test',
     NEXT_TELEMETRY_DISABLED: '1',
@@ -168,25 +173,27 @@ function command(lane) {
   ];
 }
 
-function localLaunch(lane, args, options) {
+function localLaunch(lane, args, { signal, ...options }) {
   // Progress is informational. Only the exclusive evidence file can pass a lane.
   console.log('Starting controlled ' + lane);
-  return new Promise((finish, reject) => {
-    const child = spawn(process.execPath, args, {
-      ...options,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    child.once('error', reject);
-    child.once('close', finish);
-    const lines = createInterface({ input: child.stdout });
-    lines.on('line', (line) => {
-      const match = /^FULFILLMENT (\S+) (passed|failed)$/.exec(line);
-      if (match && inventory[lane].includes(match[1])) console.log(match[0]);
-      const location = /^LOCATION (\S+) ((?:authorization|capture|supplier)-cases|fulfillment-(?:payment-lifecycle|reconciliation|provider-timeout)\.e2e-spec|bootstrap|journal)\.ts:\d{1,4}$/.exec(line);
-      if (location && inventory[lane].includes(location[1])) console.log(location[0]);
-    });
+  const child = spawn(process.execPath, args, {
+    ...options,
+    detached: Boolean(signal) && process.platform !== 'win32',
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'ignore'],
   });
+  const result = supervise(child, signal, options.env.TMPDIR);
+  const lines = createInterface({ input: child.stdout });
+  lines.on('line', (line) => {
+    const match = /^FULFILLMENT (\S+) (passed|failed)$/.exec(line);
+    if (match && inventory[lane].includes(match[1])) console.log(match[0]);
+    const location =
+      /^LOCATION (\S+) ((?:authorization|capture|supplier)-cases|fulfillment-(?:payment-lifecycle|reconciliation|provider-timeout)\.e2e-spec|bootstrap|journal)\.ts:\d{1,4}$/.exec(
+        line,
+      );
+    if (location && inventory[lane].includes(location[1])) console.log(location[0]);
+  });
+  return result;
 }
 
 function readEvidence(file) {
@@ -197,35 +204,100 @@ function readEvidence(file) {
   }
 }
 
-export async function runAcceptance({
-  exists = existsSync,
-  readConfig = (file) => JSON.parse(readFileSync(file, 'utf8')),
-  docker = localDocker,
-  launch = localLaunch,
-} = {}) {
+function cleanupWorkerRedis(docker, worker, signal) {
+  const label = 'com.booking.fulfillment-harness.worker';
+  const list = () =>
+    docker('ps', '--all', '--quiet', '--no-trunc', '--filter', 'label=' + label + '=' + worker);
+  const output = list();
+  if (!output) return;
+  const ids = output.split(/\r?\n/);
+  for (const id of ids) {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw Error('Invalid Redis container identity');
+    const labels = JSON.parse(docker('inspect', '--format', '{{json .Config.Labels}}', id));
+    if (
+      labels?.[label] !== worker ||
+      labels['com.booking.fulfillment-harness.owner'] !== 'fulfillment-harness-driver'
+    ) {
+      throw Error('Redis worker ownership mismatch');
+    }
+  }
+  docker('rm', '--force', ...ids);
+  if (list()) throw Error('Redis worker cleanup failed');
+  if (!signal?.aborted) throw Error('Controlled lane leaked Redis containers');
+}
+
+async function controlled(
+  {
+    exists = existsSync,
+    readConfig = (file) => JSON.parse(readFileSync(file, 'utf8')),
+    docker = localDocker,
+    launch = localLaunch,
+    signal,
+  } = {},
+  work,
+) {
+  signal?.throwIfAborted();
   preflight(exists, readConfig);
-  const run = randomUUID();
   const directory = mkdtempSync(join(tmpdir(), 'fulfillment-'));
   try {
-    return await withPostgres(docker, async (url) => {
-      for (const lane of Object.keys(suites)) {
-        const env = environment(run, directory, lane, url);
-        const exit = await launch(lane, command(lane), {
-          cwd: lane === 'browser' ? web : api,
-          env,
+    return await withPostgres(
+      docker,
+      async (url) => {
+        return work(async (lane, run, variants) => {
+          const env = environment(run, directory, lane, url);
+          const args = command(lane);
+          if (variants) {
+            env.FULFILLMENT_VARIANTS = JSON.stringify(variants);
+            if (lane === 'browser') {
+              const matches = variants.map((id) => id.replaceAll('.', '\\.'));
+              args.push('--grep', '\\[(?:' + matches.join('|') + ')\\]');
+            }
+          }
+          signal?.throwIfAborted();
+          // Retries may share a manifest identity, but must never share cleanup authority.
+          const worker = variants ? randomBytes(16).toString('hex') : undefined;
+          if (worker) env.FULFILLMENT_WORKER_ID = worker;
+          let exit;
+          try {
+            exit = await launch(lane, args, {
+              cwd: lane === 'browser' ? web : api,
+              env,
+              signal,
+            });
+          } finally {
+            if (worker) cleanupWorkerRedis(docker, worker, signal);
+          }
+          signal?.throwIfAborted();
+          if (exit !== 0) throw Error('Controlled lane failed: ' + lane);
+          const evidence = readEvidence(env.FULFILLMENT_EVIDENCE);
+          if (!variants && lane === 'browser') return verifyEvidence(run, evidence, exit);
+          const cases = (variants ?? inventory[lane]).map((variant) => ({
+            variant,
+            status: 'passed',
+            retry: 0,
+          }));
+          if (!cases.length || !isDeepStrictEqual(evidence, { run, cleanup: 'complete', cases }))
+            throw Error('Invalid controlled integration evidence: ' + lane);
+          return evidence;
         });
-        if (exit !== 0) throw Error('Controlled lane failed: ' + lane);
-        const evidence = readEvidence(env.FULFILLMENT_EVIDENCE);
-        if (lane === 'browser') return verifyEvidence(run, evidence, exit);
-        const cases = inventory[lane].map((variant) => ({ variant, status: 'passed', retry: 0 }));
-        if (!cases.length || !isDeepStrictEqual(evidence, { run, cleanup: 'complete', cases }))
-          throw Error('Invalid controlled integration evidence: ' + lane);
-      }
-      throw Error('Missing controlled browser lane');
-    });
+      },
+      signal,
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+export function runControlledLane({ lane, variants }, run, runtime) {
+  return controlled(runtime, (execute) => execute(lane, run, variants));
+}
+
+export function runAcceptance(runtime) {
+  const run = randomUUID();
+  return controlled(runtime, async (execute) => {
+    for (const lane of ['lifecycle', 'reconciliation', 'timeout']) await execute(lane, run);
+    return execute('browser', run);
+  });
 }
 
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
