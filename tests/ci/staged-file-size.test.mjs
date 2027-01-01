@@ -79,11 +79,9 @@ test('known generated outputs, lockfiles, and binary blobs are skipped without e
   assert.doesNotMatch(result.stderr, /binary\.dat/);
 });
 
-test('only existing Booking fixtures and advisories receive bounded maintenance headroom', async t => {
+test('only in-place edits of dependency advisories receive maintenance headroom', async t => {
   const { root, git, check, commit } = await repository(t);
   const limits = [
-    ['apps/api/src/chat-handoff/chat-handoff.service.spec.ts', 57_000],
-    ['apps/api/test/flights-match-scoring.e2e-spec.ts', 44_000],
     ['docs/security/dependency-advisories.md', 30_000],
   ];
   async function stage(delta) {
@@ -109,9 +107,9 @@ test('only existing Booking fixtures and advisories receive bounded maintenance 
   }
 });
 
-test('top-level tests and specs are exempt by normalized path while implementation files remain checked', async t => {
+test('top-level test data and specs remain exempt while test code warns', async t => {
   const { root, git, check } = await repository(t);
-  const paths = ['TESTS/foo.test.ts', 'SPECS/foo/spec.md', 'src/foo.ts', 'nested/tests/foo.test.ts'];
+  const paths = ['TESTS/foo.test.ts', 'tests/reference.md', 'SPECS/foo/spec.md', 'src/foo.ts', 'nested/tests/foo.test.ts'];
   for (const path of paths) {
     const file = join(root, path);
     await mkdir(dirname(file), { recursive: true });
@@ -123,7 +121,8 @@ test('top-level tests and specs are exempt by normalized path while implementati
   assert.equal(result.status, 1);
   assert.match(result.stderr, /src\/foo\.ts/);
   assert.match(result.stderr, /nested\/tests\/foo\.test\.ts/);
-  assert.doesNotMatch(result.stderr, /TESTS\/foo\.test\.ts/);
+  assert.match(result.stderr, /TESTS\/foo\.test\.ts/);
+  assert.doesNotMatch(result.stderr, /reference\.md/);
   assert.doesNotMatch(result.stderr, /SPECS\/foo\/spec\.md/);
 });
 
@@ -289,17 +288,134 @@ test('renames and copies check their destination; staged deletions are ignored',
   assert.equal(check().status, 0, 'deleting an over-limit old blob is allowed');
 });
 
-test('pnpm setup installs the repository hook and preserves custom Git hook paths', async t => {
-  const { root, env, git } = await repository(t);
+async function withHook(t) {
+  const repo = await repository(t);
+  const { root, env, git, runGit } = repo;
   await mkdir(join(root, '.githooks'));
   await copyFile(resolve(repoRoot, '.githooks/pre-commit'), join(root, '.githooks/pre-commit'));
   await chmod(join(root, '.githooks/pre-commit'), 0o755);
   await mkdir(join(root, 'scripts/ci'), { recursive: true });
   await copyFile(checker, join(root, 'scripts/ci/check-staged-file-size.mjs'));
+  await copyFile(resolve(repoRoot, 'scripts/ci/file-size-policy.mjs'), join(root, 'scripts/ci/file-size-policy.mjs'));
   await copyFile(resolve(repoRoot, 'scripts/ci/e2e-policy.mjs'), join(root, 'scripts/ci/e2e-policy.mjs'));
   assert.deepEqual(installGitHooks(root, env), { status: 'installed' });
   assert.equal(git('config', '--get', 'core.hooksPath'), '.githooks');
   assert.deepEqual(installGitHooks(root, env), { status: 'already-configured' });
+
+  async function stage(paths, bytes) {
+    for (const path of paths) {
+      const file = join(root, path);
+      await mkdir(dirname(file), { recursive: true });
+      const prefix = path.endsWith('.bin') ? '\0' : 'é';
+      await writeFile(file, prefix + 'x'.repeat(bytes - Buffer.byteLength(prefix)));
+    }
+    git('add', '--', ...paths);
+  }
+  const attempt = () => runGit(root, 'commit', '--quiet', '-m', 'exercise hook');
+  return { ...repo, stage, attempt };
+}
+
+test('context overrides test, generated, lockfile and binary exceptions at the staged boundary', async t => {
+  const { root, git, stage, attempt } = await withHook(t);
+  const paths = [
+    'source.ts', 'context/progress_checker.md', 'context/progress-checker.md', 'context/tests/case.spec.ts',
+    'context/schema.generated.ts', 'context/contract.json', 'context/pnpm-lock.yaml', 'context/assets/data.bin',
+  ];
+  for (const bytes of [19_999, 20_000]) {
+    await stage(paths, bytes);
+    await writeFile(join(root, 'source.ts'), 'x'.repeat(20_001));
+    const allowed = attempt();
+    assert.equal(allowed.status, 0, `${bytes}: ${allowed.stdout} ${allowed.stderr}`);
+  }
+  const before = git('rev-parse', 'HEAD');
+  await stage(paths, 20_001);
+  await writeFile(join(root, 'context/contract.json'), 'short');
+  const blocked = attempt();
+  assert.equal(blocked.status, 1, blocked.stderr);
+  assert.equal(git('rev-parse', 'HEAD'), before);
+  for (const path of paths) assert.ok(blocked.stderr.includes(`- "${path}" (20,001 bytes) limit 20,000`), blocked.stderr);
+});
+
+test('test code warns without preventing a commit, even for edits of formerly exempt suites', async t => {
+  const { stage, attempt, git } = await withHook(t);
+  const paths = [
+    'tests/support/clock.js', 'tests/hooks.cjs', 'apps/api/test/harness.ts', 'apps/web/tests/fixture.jsx',
+    'apps/agent/tests/helpers.py', 'src/card.test.tsx', 'lib/demo.spec.mjs', 'lib/demo.e2e-spec.ts',
+    'src/test_routes.py', 'src/mapping_test.py', 'src/example.spec.py', 'apps/agent/tests/test_chat_turn_runner.py',
+    'apps/api/src/chat-handoff/chat-handoff.service.spec.ts', 'apps/api/test/flights-match-scoring.e2e-spec.ts',
+  ];
+  await stage(paths, 20_000);
+  const baseline = attempt();
+  assert.equal(baseline.status, 0, baseline.stderr);
+  assert.doesNotMatch(baseline.stderr, /warning/i);
+
+  await stage(paths, 20_001);
+  const before = git('rev-parse', 'HEAD');
+  const allowed = attempt();
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.notEqual(git('rev-parse', 'HEAD'), before);
+  assert.match(allowed.stderr, /warning.*observable behavior.*coverage/i);
+  for (const path of paths) assert.ok(allowed.stderr.includes(`"${path}" (20,001 bytes) limit 20,000`), allowed.stderr);
+});
+
+test('mixed commits show all warnings and blockers, and whitespace errors still prevent commits', async t => {
+  const { stage, attempt, git, root } = await withHook(t);
+  const before = git('rev-parse', 'HEAD');
+  const blockers = [
+    'scripts/ci/worker.test.mjs', 'apps/web/tests/playwright.checkout.config.ts', 'tests/jest.config.cjs',
+    'tests/runner.js', 'apps/web/scripts/run-node-tests.mjs', 'src/latest.py', 'src/testing/helper.ts',
+  ];
+  await stage(['tests/fixture.cjs', 'apps/api/test/helper.ts', ...blockers], 20_001);
+  const result = attempt();
+  assert.equal(result.status, 1, result.stderr);
+  const [warnings, errors] = result.stderr.split('Staged implementation files exceed');
+  assert.match(warnings, /Warning:.*observable behavior/);
+  assert.match(warnings, /fixture\.cjs/);
+  assert.match(warnings, /helper\.ts/);
+  for (const path of blockers) assert.ok(errors.includes(path), result.stderr);
+  assert.equal(git('rev-parse', 'HEAD'), before);
+
+  git('rm', '--cached', '--', ...blockers);
+  await writeFile(join(root, 'whitespace.ts'), 'oops \n');
+  git('add', '--', 'whitespace.ts');
+  const whitespace = attempt();
+  assert.notEqual(whitespace.status, 0);
+  assert.match(whitespace.stderr + whitespace.stdout, /trailing whitespace/);
+  assert.match(whitespace.stderr, /Warning:/);
+  assert.equal(git('rev-parse', 'HEAD'), before);
+});
+
+test('copies and renames follow destination test policy in both directions', async t => {
+  const { root, git, check, commit } = await repository(t);
+  await writeFile(join(root, 'old.ts'), 'r'.repeat(20_001));
+  await writeFile(join(root, 'old.spec.ts'), 't'.repeat(20_001));
+  git('add', '--', 'old.ts', 'old.spec.ts');
+  commit();
+  git('mv', 'old.ts', 'warn.spec.ts');
+  git('mv', 'old.spec.ts', 'block.ts');
+  await copyFile(join(root, 'warn.spec.ts'), join(root, 'copy.spec.ts'));
+  await copyFile(join(root, 'block.ts'), join(root, 'copy.ts'));
+  git('add', '--', 'copy.spec.ts', 'copy.ts');
+  const result = check();
+  assert.equal(result.status, 1, result.stderr);
+  const [warnings, errors] = result.stderr.split('Staged implementation files exceed');
+  assert.match(warnings, /warn\.spec\.ts/);
+  assert.match(warnings, /copy\.spec\.ts/);
+  assert.match(errors, /block\.ts/);
+  assert.match(errors, /copy\.ts/);
+});
+
+test('an unreadable staged test object fails closed', async t => {
+  const { git, check } = await repository(t);
+  const missing = '1'.repeat(git('rev-parse', 'HEAD').length);
+  git('update-index', '--add', '--cacheinfo', `100644,${missing},tests/missing.js`);
+  const result = check();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Could not read staged blob|missing|bad object|unable to read/i);
+});
+
+test('pnpm setup installs the repository hook and preserves custom Git hook paths', async t => {
+  const { root, env, git } = await withHook(t);
 
   await writeFile(join(root, 'too-large.ts'), 'x'.repeat(20_001));
   git('add', '--', 'too-large.ts');

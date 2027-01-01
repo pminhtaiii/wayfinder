@@ -1,6 +1,6 @@
 # Booking context
 
-Start with the [workflow pipeline](workflow.md#workflow-pipeline) for a change. It distinguishes maintenance, new scope and approved implementation. For a lookup, go straight to the relevant page below.
+Start with the [workflow pipeline](workflow.md#workflow-pipeline) for a change. It distinguishes maintenance, new scope and approved implementation. For a lookup, go straight to the relevant page below. Open area guides only when the task touches that area.
 
 | I need to… | Read |
 | --- | --- |
