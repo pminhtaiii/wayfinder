@@ -164,7 +164,7 @@ function jestFiles({ jest, paths }, sources, live) {
       '--runInBand',
     ];
     if (selected.length) args.push('--runTestsByPath', ...selected);
-    const files = JSON.parse(execute(process.execPath, args, cwd));
+    const files = JSON.parse(execute(process.execPath, args, cwd, {}, 300000));
     const listed = files.map((file) => relative(root, file).replaceAll('\\', '/'));
     return sources.filter(({ file }) => listed.includes(file));
   }
@@ -213,20 +213,31 @@ function browserFiles({ playwright, match, lane, command }, sources, live) {
     DATABASE_URL: 'postgresql://postgres:' + 'a'.repeat(48) + '@127.0.0.1:1/quality032',
     REDIS_URL: 'redis://127.0.0.1:1/1',
   };
-  const report = JSON.parse(execute(process.execPath, args, resolve(root, 'apps/web'), env));
-  const groups = new Map();
-  function visit(suite) {
-    for (const spec of suite.specs ?? []) {
-      const file = relative(root, resolve(report.config.rootDir, spec.file)).replaceAll('\\', '/');
-      if (!groups.has(file)) groups.set(file, { file, ids: [], sourceIds: [] });
-      const group = groups.get(file);
-      group.ids.push(spec.id);
-      group.sourceIds.push(file + ':' + spec.line);
+  const report = JSON.parse(
+    execute(process.execPath, args, resolve(root, 'apps/web'), env, 300000),
+  );
+  return playwrightSelection(report);
+}
+
+// Test factories can register many cases from one helper line. Playwright's
+// outer suite identifies the selected spec. Keep the registration location
+// separate so a helper cannot accidentally satisfy an unrelated source line.
+export function playwrightSelection(report) {
+  const path = (name) => relative(root, resolve(report.config.rootDir, name)).replaceAll('\\', '/');
+  return report.suites.map((suite) => {
+    const file = path(suite.file);
+    const ids = [];
+    const sourceIds = [];
+    function visit(current) {
+      for (const spec of current.specs ?? []) {
+        ids.push(spec.id);
+        sourceIds.push(path(spec.file) + ':' + spec.line);
+      }
+      current.suites?.forEach(visit);
     }
-    suite.suites?.forEach(visit);
-  }
-  visit(report);
-  return [...groups.values()];
+    visit(suite);
+    return { file, ids, sourceIds };
+  });
 }
 
 function pythonFiles(marker, sources, live) {

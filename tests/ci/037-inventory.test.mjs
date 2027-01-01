@@ -1,6 +1,11 @@
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareInventory, inventory } from '../../scripts/ci/test-inventory.mjs';
+import {
+  compareInventory,
+  inventory,
+  playwrightSelection,
+} from '../../scripts/ci/test-inventory.mjs';
 
 const source = { file: 'apps/web/tests/checkout.pipeline.ts', ids: ['checkout'] };
 const selection = {
@@ -90,4 +95,20 @@ test('runtime IDs retain their own identity while accounting for source cases', 
   const report = compareInventory([sourceCases], [first, second]);
   assert.deepEqual(report.issues, []);
   assert.deepEqual(report.tests[0].selections[0].ids, first.files[0].ids);
+});
+
+test('Playwright helper registrations belong to the top-level spec even in nested suites', () => {
+  const file = 'apps/web/tests/variants/fulfillment-recovery.spec.ts';
+  const rootDir = new URL('../../apps/web/tests/', import.meta.url);
+  const suite = {
+    file: 'variants/fulfillment-recovery.spec.ts',
+    specs: [{ file: 'variants/financial-case.ts', id: 'replay', line: 17 }],
+    suites: [{ specs: [{ file: 'variants/financial-case.ts', id: 'refund', line: 17 }] }],
+  };
+  const [entry] = playwrightSelection({
+    config: { rootDir: fileURLToPath(rootDir) },
+    suites: [suite],
+  });
+  assert.equal(entry.file, file);
+  assert.deepEqual(entry.ids, ['replay', 'refund']);
 });
