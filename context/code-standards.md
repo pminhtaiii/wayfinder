@@ -24,6 +24,14 @@ The AI agent on this project operates as a senior engineer. This means:
 
 ---
 
+## Maintaining context
+
+Keep each tracked regular file under `context/` at or below 20,000 bytes. This includes nested files, generated names and test code. Split growing guides by reader task. Keep each rule under one canonical heading, preserve linked headings and update incoming links when moving a section. Add a direct route from the [context index](README.md).
+
+Stage the affected files and run `node scripts/ci/check-context.mjs`. It measures all indexed context blobs, including unchanged files, and checks navigation in the working tree.
+
+---
+
 ## TypeScript
 
 - Strict mode enabled in tsconfig.json — no exceptions
