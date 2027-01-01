@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Add independent characterization cases against the original search and scorer interfaces before extraction. Pin both scoreAll with eight dimensions and the narrower price and duration behavior of scoreOffers. Keep signatures and outputs stable.
 - [ ] Compare IDs, eligibility, order, rounded scores, breakdown and explanation keys before and after for a cheap blacklisted outlier, no eligible offers, ties, missing preferences and missing baggage facts. Preserve current fallback behavior.
