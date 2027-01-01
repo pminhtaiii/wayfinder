@@ -248,7 +248,7 @@ function pythonFiles(marker, sources, live) {
     ['-m', 'pytest', 'apps/agent/tests', '--collect-only', '-q', '-o', 'addopts=', '-m', marker],
     root,
     { PYTHONUTF8: '1' },
-    600000,
+    900000,
   );
   const files = new Map();
   for (const line of listing.split(/\r?\n/)) {
