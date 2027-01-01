@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { compareInventory, inventory } from '../../scripts/ci/test-inventory.mjs';
+
+const source = { file: 'apps/web/tests/checkout.pipeline.ts', ids: ['checkout'] };
+const selection = {
+  command: 'pnpm --filter @web/frontend test:checkout',
+  events: ['pull_request'],
+  files: [source],
+};
+
+test('reports discovered tests independently of the commands that selected them', () => {
+  const missing = { file: 'tests/ci/new.test.mjs', ids: ['new check'] };
+  const result = compareInventory([source, missing], [selection]);
+  assert.deepEqual(result.issues, [{ kind: 'orphan', file: missing.file }]);
+  assert.deepEqual(result.tests[0].selections, [
+    { command: selection.command, events: selection.events, ids: source.ids },
+  ]);
+});
+test('compares empty selectors, case omissions, skips and intentional overlap', () => {
+  const duplicate = { ...selection, command: 'another CI suite' };
+  const skipped = { ...source, skipped: [1] };
+  const empty = { ...selection, command: 'never runs', files: [] };
+  const report = compareInventory([skipped], [selection, duplicate, empty]);
+  assert.deepEqual(report.issues.map(({ kind }) => kind).sort(), ['empty', 'overlap', 'skip']);
+  const exception = {
+    file: source.file,
+    kind: 'overlap',
+    commands: [selection.command, duplicate.command],
+    owner: 'web',
+    reason: 'separate gates',
+    expiry: '2027-05-01',
+  };
+  const run = (rule) => compareInventory([source], [selection, duplicate], [rule], '2027-01-01');
+  assert.deepEqual(run(exception).issues, []);
+  for (const change of [
+    { owner: '' },
+    { reason: '' },
+    { expiry: '2026-12-01' },
+    { commands: ['other'] },
+  ]) {
+    assert.ok(run({ ...exception, ...change }).issues.length);
+  }
+  const subset = { ...selection, files: [{ ...source, ids: [] }] };
+  assert.ok(compareInventory([source], [subset]).issues.some(({ kind }) => kind === 'uncollected'));
+});
+
+test('custom checkout, protected selectors and new contributor tests map to actual commands', () => {
+  const report = inventory();
+  const commands = (path) =>
+    report.tests.find(({ file }) => file === path).selections.map((item) => item.command);
+  assert.ok(commands(source.file).some((cmd) => cmd.includes('test:checkout')));
+  assert.ok(commands('tests/ci/037-inventory.test.mjs').includes('pnpm run test:contributors'));
+  const controlled = 'node scripts/ci/run-fulfillment-acceptance.mjs';
+  for (const lane of ['payment-lifecycle', 'reconciliation', 'provider-timeout']) {
+    assert.ok(commands('apps/api/test/fulfillment-' + lane + '.e2e-spec.ts').includes(controlled));
+  }
+  assert.ok(commands('apps/web/tests/fulfillment-recovery.spec.ts').includes(controlled));
+  assert.ok(
+    !commands('apps/api/test/fulfillment-recovery-migration.e2e-spec.ts').includes(controlled),
+  );
+  assert.ok(!report.issues.some(({ kind }) => kind === 'collection-failed' || kind === 'empty'));
+});

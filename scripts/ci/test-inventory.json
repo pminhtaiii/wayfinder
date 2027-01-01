@@ -1,0 +1,100 @@
+{
+  "selectors": [
+    {
+      "command": "pnpm run test:contributors",
+      "node": "test:contributors"
+    },
+    {
+      "command": "pnpm --filter @shared/types test",
+      "node": "test",
+      "dir": "packages/shared"
+    },
+    {
+      "command": "pnpm --filter @web/frontend run test:compatibility",
+      "node": "test:compatibility",
+      "dir": "apps/web"
+    },
+    {
+      "command": "pnpm --filter @web/frontend test:compatibility",
+      "node": "test:compatibility",
+      "dir": "apps/web"
+    },
+    {
+      "command": "pnpm --filter @web/frontend test:route-contracts",
+      "routes": true
+    },
+    {
+      "command": "node scripts/ci/run-smoke-sanity.mjs --mode=ci",
+      "smoke": true
+    },
+    {
+      "command": "node tests/ci/supplier-identifiers-migration.e2e.mjs",
+      "files": ["tests/ci/supplier-identifiers-migration.e2e.mjs"]
+    },
+    {
+      "command": "pnpm --filter @api/backend run test:ci",
+      "jest": "jest.config.json"
+    },
+    {
+      "command": "pnpm --filter @api/backend test:e2e",
+      "jest": "test/jest-e2e.json"
+    },
+    {
+      "command": "node scripts/ci/run-fulfillment-acceptance.mjs",
+      "jest": "test/jest-fulfillment-controlled.json",
+      "paths": [
+        "fulfillment-payment-lifecycle.e2e-spec.ts",
+        "fulfillment-reconciliation.e2e-spec.ts"
+      ]
+    },
+    {
+      "command": "node scripts/ci/run-fulfillment-acceptance.mjs",
+      "jest": "test/jest-fulfillment-timeout.json",
+      "paths": ["fulfillment-provider-timeout.e2e-spec.ts"]
+    },
+    {
+      "command": "node scripts/ci/run-fulfillment-acceptance.mjs",
+      "playwright": "../../scripts/ci/playwright.fulfillment-acceptance.config.cjs",
+      "match": "(^|/)fulfillment-recovery\\.spec\\.ts$"
+    },
+    {
+      "command": "pnpm --filter @web/frontend test:characterization",
+      "playwright": "tests/playwright.config.ts",
+      "match": "characterization/"
+    },
+    {
+      "command": "pnpm --filter @web/frontend test:checkout --retries=0",
+      "playwright": "tests/playwright.checkout.config.ts",
+      "match": "checkout\\.pipeline\\.ts$"
+    },
+    {
+      "command": "node scripts/ci/e2e-journeys.mjs chat",
+      "playwright": "tests/playwright.quality.config.ts",
+      "lane": "chat"
+    },
+    {
+      "command": "node scripts/ci/e2e-journeys.mjs intake",
+      "playwright": "tests/playwright.quality.config.ts",
+      "lane": "intake"
+    },
+    {
+      "command": "node scripts/ci/e2e-journeys.mjs booking",
+      "playwright": "tests/playwright.quality.config.ts",
+      "lane": "booking"
+    },
+    {
+      "command": "node scripts/ci/e2e-journeys.mjs replay",
+      "playwright": "tests/playwright.quality.config.ts",
+      "lane": "replay"
+    },
+    {
+      "command": "uv run --package agent pytest apps/agent/tests -m \"not redis_integration\"",
+      "pytest": "not redis_integration"
+    },
+    {
+      "command": "uv run --package agent pytest apps/agent/tests -m redis_integration --strict-markers",
+      "pytest": "redis_integration"
+    }
+  ],
+  "exceptions": []
+}
