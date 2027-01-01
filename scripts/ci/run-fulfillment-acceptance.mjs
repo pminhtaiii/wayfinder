@@ -1,3 +1,4 @@
+import { supervise } from './fulfillment-process.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -134,6 +135,9 @@ function environment(run, directory, lane, url) {
   }
   return {
     ...env,
+    TMPDIR: directory,
+    TMP: directory,
+    TEMP: directory,
     CI: 'true',
     NODE_ENV: 'test',
     NEXT_TELEMETRY_DISABLED: '1',
@@ -169,58 +173,27 @@ function command(lane) {
   ];
 }
 
-function stopTree(child) {
-  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-  if (process.platform === 'win32') {
-    const result = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
-      timeout: 5000,
-      windowsHide: true,
-    });
-    if (result.status !== 0) throw Error('Failed to stop owned worker tree');
-  } else {
-    try {
-      process.kill(-child.pid, 'SIGKILL');
-    } catch (error) {
-      if (error.code !== 'ESRCH') throw error;
-    }
-  }
-}
-
 function localLaunch(lane, args, { signal, ...options }) {
   // Progress is informational. Only the exclusive evidence file can pass a lane.
   console.log('Starting controlled ' + lane);
-  return new Promise((finish, reject) => {
-    const child = spawn(process.execPath, args, {
-      ...options,
-      detached: Boolean(signal) && process.platform !== 'win32',
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    child.once('error', reject);
-    const cancel = () => {
-      try {
-        stopTree(child);
-      } catch (error) {
-        child.kill('SIGKILL');
-        reject(error);
-      }
-    };
-    signal?.addEventListener('abort', cancel, { once: true });
-    child.once('close', (status) => {
-      signal?.removeEventListener('abort', cancel);
-      finish(status);
-    });
-    const lines = createInterface({ input: child.stdout });
-    lines.on('line', (line) => {
-      const match = /^FULFILLMENT (\S+) (passed|failed)$/.exec(line);
-      if (match && inventory[lane].includes(match[1])) console.log(match[0]);
-      const location =
-        /^LOCATION (\S+) ((?:authorization|capture|supplier)-cases|fulfillment-(?:payment-lifecycle|reconciliation|provider-timeout)\.e2e-spec|bootstrap|journal)\.ts:\d{1,4}$/.exec(
-          line,
-        );
-      if (location && inventory[lane].includes(location[1])) console.log(location[0]);
-    });
+  const child = spawn(process.execPath, args, {
+    ...options,
+    detached: Boolean(signal) && process.platform !== 'win32',
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'ignore'],
   });
+  const result = supervise(child, signal, options.env.TMPDIR);
+  const lines = createInterface({ input: child.stdout });
+  lines.on('line', (line) => {
+    const match = /^FULFILLMENT (\S+) (passed|failed)$/.exec(line);
+    if (match && inventory[lane].includes(match[1])) console.log(match[0]);
+    const location =
+      /^LOCATION (\S+) ((?:authorization|capture|supplier)-cases|fulfillment-(?:payment-lifecycle|reconciliation|provider-timeout)\.e2e-spec|bootstrap|journal)\.ts:\d{1,4}$/.exec(
+        line,
+      );
+    if (location && inventory[lane].includes(location[1])) console.log(location[0]);
+  });
+  return result;
 }
 
 function readEvidence(file) {
