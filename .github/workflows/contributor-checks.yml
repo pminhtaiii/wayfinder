@@ -133,6 +133,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -155,3 +156,21 @@ jobs:
       # The complete contributor selector runs here independently of the build lane.
       - name: Test contributor helpers
         run: pnpm run test:contributors
+      - name: Check Linux worker cleanup on runner changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git rev-parse --verify --quiet "${BASE_SHA}^{commit}" >/dev/null; then
+            base="$BASE_SHA"
+            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+              base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+            fi
+            if git diff --quiet "$base" "$HEAD_SHA" -- \
+              scripts/ci/verify-linux-cleanup.mjs scripts/ci/fulfillment-process.mjs \
+              scripts/ci/run-fulfillment-acceptance.mjs scripts/ci/playwright.fulfillment-acceptance.config.cjs \
+              apps/api/test/fulfillment-harness/bootstrap.ts .github/workflows/contributor-checks.yml; then
+              exit 0
+            fi
+          fi
+          pnpm --filter @web/frontend exec playwright install --with-deps chromium
+          node scripts/ci/verify-linux-cleanup.mjs

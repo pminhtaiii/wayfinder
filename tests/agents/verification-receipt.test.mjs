@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { recordVerificationReceipt, verificationSummary, verifyVerificationReceipt } from '../../scripts/agents/verification-receipt.mjs';
+import { verificationSummaryForHead, recordVerificationReceipt, verificationSummary, verifyVerificationReceipt } from '../../scripts/agents/verification-receipt.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -173,4 +173,48 @@ test('rejects traversal and linked evidence without following it outside the che
   await symlink(tmpdir(), link, 'junction');
   f.artifact.path = '.agent-work/linked/outside.log';
   await assert.rejects(recordVerificationReceipt(await f.save()), /linked|regular/);
+});
+
+test('resume distinguishes 05/06 evidence from pending ledger changes and approvals', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'resume-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const head = 'a'.repeat(40);
+  const dir = join(root, '.agent-work', 'verification');
+  const report = (dirty) => verificationSummaryForHead(root, head, dirty);
+  assert.match(await report(false), /missing/);
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, head + '.json');
+  const receipt = {
+    sha: head,
+    run: 53168358759,
+    attempt: 2,
+    merger: 'PASS',
+    tickets: ['05', '06'].map((ticket) => ({
+      ticket,
+      criteria: ['live coverage'],
+      ledgerPending: true,
+      approvals: ['review'],
+    })),
+  };
+  const source = JSON.stringify(receipt);
+  await writeFile(path, source);
+  const summary = await report(false);
+  for (const id of ['05', '06']) assert.ok(summary.includes(id + ' live coverage'));
+  assert.match(summary, /53168358759.*attempt 2.*PASS/);
+  assert.match(summary, /Ledger updates pending: 05, 06/);
+  assert.match(summary, /Approvals outstanding: review/);
+  assert.doesNotMatch(await report(true), /PASS/);
+  assert.equal(await readFile(path, 'utf8'), source);
+  for (const change of [
+    { sha: 'b'.repeat(40) },
+    { merger: 'FAIL' },
+    { attempt: 0 },
+    { tickets: [] },
+    { tickets: [{}] },
+  ]) {
+    await writeFile(path, JSON.stringify({ ...receipt, ...change }));
+    assert.doesNotMatch(await report(false), /PASS/);
+  }
+  await writeFile(path, '{');
+  assert.match(await report(false), /invalid/);
 });

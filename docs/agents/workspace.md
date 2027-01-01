@@ -1,17 +1,77 @@
 # Agent Dump Workspace
 
+## Preparing and resuming an isolated checkout
+
+On Linux with Docker, Node 24 and installed workspace dependencies, install the matching browser
+with `pnpm --filter @web/frontend exec playwright install --with-deps chromium`. Run
+`node scripts/ci/verify-linux-cleanup.mjs` to exercise a successful worker, a failed worker and
+an interrupted worker while a peer stays live. The probe uses a local page and disposable
+Redis and PostgreSQL containers. It does not exercise or certify any booking scenarios.
+
+Run `node scripts/agents/prepare-workspace.mjs` with Node 24 and pnpm 10.34.5 on PATH.
+Add `--python` for the locked agent environment using uv 0.12.0 and Python 3.11.
+The command checks dependencies, shared outputs and the checkout's own generated Prisma client,
+then runs a focused flight-search test. Treat a parent lockfile warning as a reason to check
+build roots before running Next.js. Record the first JSON timing separately from the median
+of five repeats in the same checkout. Never copy another worker's generation stamp or outputs.
+
+For concurrent startup, start the managed session in the primary checkout. From the linked
+integration branch at the freshly fetched main commit, run
+`node scripts/agents/start-workers.mjs --session <date/id> --workers <file.json>`.
+Supply one array of workers with distinct IDs and reviewed ownership, for example
+
+```json
+[
+  {
+    "id": "checkout-a",
+    "task": "issue449",
+    "summary": "Verify checkout isolation",
+    "paths": ["tests/a.mjs"]
+  }
+]
+```
+
+Use only workers reporting `ready: true`. Inspect failed assignments with the recovery report
+before retrying. Preserve existing locks, partial worktrees and receipts.
+
+After independent verification, save a local summary under the verified checkout's
+`.agent-work/verification/<full-head-sha>.json`. Replace the example SHA with the actual
+commit and record the run and attempt that tested it. Use one entry per ticket.
+
+```json
+{
+  "sha": "0123456789abcdef0123456789abcdef01234567",
+  "run": 53168358759,
+  "attempt": 2,
+  "merger": "PASS",
+  "tickets": [
+    {
+      "ticket": "05",
+      "criteria": ["worker cleanup"],
+      "ledgerPending": true,
+      "approvals": ["human review"]
+    }
+  ]
+}
+```
+
+`pnpm agent:context resume` reads this optional note for a clean HEAD. Record merger outcomes
+as `PASS`, `FAIL` or `BLOCKED`. Check the referenced CI run, merger evidence and approvals
+before acting. The note cannot authorize publication, accept an assignment or update a ledger.
+Keep credentials, personal information and raw logs out of the summary.
+
 Use the integration checkout's ignored `.agent-work/` for temporary agent artifacts. Read this before creating worker worktrees or cleaning a run. This directory is local working storage, not the canonical feature specification or task ledger.
 
 App-owned T3 worktrees outside `.agent-work/worktrees/` require `agent-worktree.mjs register --external-app-owned`. The helper can retain and accept their evidence, but it never removes those worktrees, even after acceptance.
 
 ## Layout and ownership
 
-| Location relative to the integration checkout | Contents |
-|---|---|
-| `.agent-work/<date>/<session-id>/` | Managed session: briefs, notes, logs, snapshots, worker ownership receipts, and its generated progress view |
-| `.agent-work/worktrees/<unique-worker-id>/` | Registered Git worktree, kept outside deletable session folders |
-| `.agent-work/worktree-receipts/` | Helper-owned ownership, accepted-head, and evidence-hash receipts |
-| `.agent-work/state/` | Shared contributor assignments and lock, used by all linked worktrees |
+| Location relative to the integration checkout | Contents                                                                                                    |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `.agent-work/<date>/<session-id>/`            | Managed session: briefs, notes, logs, snapshots, worker ownership receipts, and its generated progress view |
+| `.agent-work/worktrees/<unique-worker-id>/`   | Registered Git worktree, kept outside deletable session folders                                             |
+| `.agent-work/worktree-receipts/`              | Helper-owned ownership, accepted-head, and evidence-hash receipts                                           |
+| `.agent-work/state/`                          | Shared contributor assignments and lock, used by all linked worktrees                                       |
 
 Start a managed session with the existing `agent-work.mjs` helper described in [the contributor workflow](../../context/workflow.md#agent-coordination). Before delegating into a new worktree, fetch `origin/main`, capture its full SHA, and reserve each worker with `active-task.mjs reserve`. Reservation requires that SHA to match both the parent checkout's `HEAD` and `refs/remotes/origin/main`; it records repository/base identity without claiming a worker checkout or HEAD. After T3 creates the worktree, run `bind --worktree <absolute-path>` from the same repository. For a reserved assignment, run `edit-ready` before editing: it records the owner/task/session, checkout, repository, branch, and base only while the worktree is clean at the exact creation SHA. `handoff` requires that receipt to match. Repeating `edit-ready` for the same identity retains the original receipt; it cannot create a late pre-edit receipt after changes. This records CLI lifecycle completion and does not prevent arbitrary filesystem writes. Binding checks the registered Git worktree, common repository, branch, assignment identity, and exact creation base. Later worker commits and integration merges do not change that saved base. Use `start` for work that continues in an existing checkout; `existing-checkout` assignments keep their compatibility path. Worker assignments list exact owned files with repeated `--owned-path <repo-relative-path>` options. `agent-worktree.mjs register` receipts retain path, owner/task, branch, creation base, integration ref, and session. Both helpers accept `--root <checkout>`; worktree retirement resolves the primary checkout automatically. Keep briefs and logs in the session, and durable verification outside the deletable dump area. Existing Markdown receipts are historical notes, not automatic cleanup authority.
 

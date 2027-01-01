@@ -1,3 +1,4 @@
+import { verificationSummaryForHead } from './verification-receipt.mjs';
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { git as agentStoreGit, repository as agentRepository, samePath as canonicalSamePath } from './agent-store.mjs';
@@ -200,6 +201,7 @@ export async function resumeReport(root, tasksInput, authorizationInputs) {
       : 'Working tree: clean\n',
   );
 
+  process.stdout.write((await verificationSummaryForHead(root, current.head, changed.length > 0)) + '\n');
   if (!parsed) {
     process.stdout.write('Task ledger: not supplied; no task candidates or dependencies assessed.\n');
   } else {
