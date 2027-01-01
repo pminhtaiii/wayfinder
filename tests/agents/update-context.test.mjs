@@ -51,6 +51,33 @@ test('preview is read-only; apply updates architecture and progress while preser
   assert.notEqual(f.run(true).status, 0, 'reusing stale edits must fail');
 });
 
+test('apply checks proposed UTF-8 bytes before writing any page in the batch', async t => {
+  const f = await fixture(t);
+  const file = 'context/README.md';
+  const path = join(f.root, file);
+  const source = (await readFile(path, 'utf8')).padEnd(19_990, 'x');
+  await writeFile(path, source);
+  f.git('add', '--', file);
+  const index = f.git('write-tree');
+  const edit = { oldText: 'Progress', newText: 'Progress' + 'é'.repeat(10) };
+  f.updates.push({ file, sha256: hash(source), edits: [edit] });
+  await f.save();
+
+  const blocked = f.run(true);
+  assert.equal(blocked.status, 1, blocked.stderr);
+  assert.match(blocked.stderr, /context\/README\.md.*20010.*20000/);
+  assert.equal(await readFile(join(f.root, 'context/architecture.md'), 'utf8'), f.source);
+  assert.equal(await readFile(path, 'utf8'), source);
+  assert.deepEqual(f.git('write-tree'), index);
+
+  edit.newText = 'Progress' + 'é'.repeat(5);
+  await f.save();
+  const exact = f.run(true);
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.equal((await readFile(path)).length, 20_000);
+  assert.deepEqual(f.git('write-tree'), index);
+});
+
 test('apply rolls back when an oversized indexed page has a smaller working copy', async t => {
   const f = await fixture(t);
   const path = join(f.root, 'context/optional.txt');
