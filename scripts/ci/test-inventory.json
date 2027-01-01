@@ -10,6 +10,11 @@
       "dir": "packages/shared"
     },
     {
+      "command": "pnpm --filter @web/frontend test:unit",
+      "node": "test:unit",
+      "dir": "apps/web"
+    },
+    {
       "command": "pnpm --filter @web/frontend run test:compatibility",
       "node": "test:compatibility",
       "dir": "apps/web"
