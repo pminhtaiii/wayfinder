@@ -216,3 +216,49 @@ test('reject shared fulfillment even with unique lint', () => {
   }
   assert.equal(timings.compareTimings(input).decision, 'insufficient-data');
 });
+
+test('unselected skips consume no runner, queue or dependency time', () => {
+  const input = sample();
+  const expected = timings.compareTimings(input);
+  for (const { candidate } of input.pairs) {
+    const jobs = candidate.workflows[0].jobs;
+    const id = jobs[0].id + 2;
+    jobs.push(
+      { ...job(id, 'agent-gate', at(0), at(90)), conclusion: 'skipped', run_attempt: 2 },
+      { ...job(id + 1, 'agent-tests', null, null), conclusion: 'skipped' },
+    );
+    jobs[0].needs = [id, id + 1];
+  }
+  const actual = timings.compareTimings(input);
+  assert.equal(actual.decision, 'pass');
+  assert.deepEqual(actual.candidate, { ...expected.candidate, meanDependencyWaitSeconds: 0 });
+});
+
+test('required skips and failed optional jobs cannot approve a rollout', () => {
+  const input = sample();
+  const jobs = input.pairs[0].candidate.workflows[0].jobs;
+  jobs[0].conclusion = 'skipped';
+  assert.notEqual(timings.compareTimings(input).decision, 'pass');
+  jobs[0].conclusion = 'success';
+  for (const conclusion of ['failure', 'cancelled']) {
+    jobs[2] = { ...job(5000, 'agent-gate', at(0), at(5)), conclusion };
+    assert.equal(timings.compareTimings(input).decision, 'hold');
+  }
+});
+
+test('superseded runs count actual work only, even when every job was skipped', () => {
+  const input = sample();
+  const old = trial(30, 2, 70);
+  old.workflows[0].jobs[0].conclusion = 'cancelled';
+  old.workflows[0].jobs[1] = { ...job(3001, 'agent-tests', null, null), conclusion: 'skipped' };
+  const skipped = trial(31, 2, 70);
+  for (const task of skipped.workflows[0].jobs) task.conclusion = 'skipped';
+  input.superseded = [old, skipped];
+  assert.deepEqual(timings.compareTimings(input).superseded, {
+    count: 2,
+    runnerMinutes: 1,
+    cancellations: 1,
+    failures: 0,
+    retries: 0,
+  });
+});

@@ -116,19 +116,58 @@ export function compareInventory(
   return { tests, issues, accepted };
 }
 
+// Extract the event guards used in this repository, including folded job
+// conditions. A successful dependency is possible only on its selected events.
+function eligibleEvents(events, block, disabled) {
+  const guard = block.match(/^ *if: ([>|]-?(?:\n {6,}.*)*|.*)/m)?.[1] ?? '';
+  const required = guard.match(/github\.event_name == '(\w+)'/)?.[1];
+  const excluded = guard.match(/github\.event_name != '(\w+)'/)?.[1];
+  const selectors = [...guard.matchAll(/needs\.detect-changes\.outputs\.(\w+) == 'true'/g)];
+  return events.filter((event) => {
+    if (event === excluded || (required && required !== event)) return false;
+    // The runtime workflow disables all three service selectors on schedule.
+    // The shared smoke job accepts any of them. Security runs independently.
+    return (
+      event !== 'schedule' || !selectors.length || selectors.some(([, name]) => !disabled.has(name))
+    );
+  });
+}
+
+export function workflowSelections(yaml) {
+  const text = yaml.replaceAll('\r\n', '\n');
+  const events = [...text.matchAll(/^  (push|pull_request|schedule|workflow_dispatch):/gm)].map(
+    ([, event]) => event,
+  );
+  const disabled = new Set(
+    [...text.matchAll(/^      (\w+): .*github\.event_name == 'schedule' && 'false'/gm)].map(
+      ([, name]) => name,
+    ),
+  );
+  const jobs = text.split(/^jobs:\n/m)[1] ?? '';
+  return jobs
+    .split(/^  [\w-]+:\n/m)
+    .slice(1)
+    .flatMap((job) => {
+      const [header, steps = ''] = job.split(/^    steps:\n/m);
+      const selected = eligibleEvents(events, header, disabled);
+      return steps
+        .split(/^      - /m)
+        .slice(1)
+        .flatMap((step) => {
+          const run = step.match(/^ *run: ([>|]-?(?:\n {10,}.*)*|.*)/m);
+          if (!run) return [];
+          const commands = run[1].split('\n').map((line) => line.trim());
+          return [{ events: eligibleEvents(selected, step, disabled), commands }];
+        });
+    });
+}
+
 function workflows() {
   const files = execute('git', ['ls-files', '.github/workflows/*.yml', '.github/workflows/*.yaml']);
   return files
     .trim()
     .split(/\r?\n/)
-    .map((file) => {
-      const lines = read(file).split(/\r?\n/);
-      const events = lines.flatMap(
-        (line) => line.match(/^  (push|pull_request|schedule|workflow_dispatch):/)?.[1] ?? [],
-      );
-      const commands = lines.map((line) => line.trim().replace(/^(?:- )?run:\s*/, ''));
-      return { events, commands };
-    });
+    .flatMap((file) => workflowSelections(read(file)));
 }
 
 function nodePaths(script, dir, sources) {

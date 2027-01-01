@@ -5,6 +5,7 @@ import {
   compareInventory,
   inventory,
   playwrightSelection,
+  workflowSelections,
 } from '../../scripts/ci/test-inventory.mjs';
 
 const source = { file: 'apps/web/tests/checkout.pipeline.ts', ids: ['checkout'] };
@@ -137,4 +138,49 @@ test('CLI summaries never include dynamic case names, commands or error messages
   });
   assert.equal(failure.exitCode, 1);
   assert.deepEqual(JSON.parse(failure.output), { 'collection-failed': 1 });
+});
+
+test('scheduled runtime checks do not claim change-gated suites', () => {
+  const selections = inventory().tests.flatMap((entry) => entry.selections);
+  for (const command of [
+    'pnpm --filter @web/frontend test:unit',
+    'pnpm --filter @api/backend run test:ci',
+    'uv run --package agent pytest apps/agent/tests -m "not redis_integration"',
+    'node scripts/ci/run-smoke-sanity.mjs --mode=ci',
+    'pnpm --filter @web/frontend test:characterization',
+  ]) {
+    const match = selections.find((item) => item.command === command);
+    assert.ok(match, command);
+    assert.ok(match.events.includes('pull_request'), command);
+    assert.ok(match.events.includes('push'), command);
+    assert.ok(!match.events.includes('schedule'), command);
+    assert.equal(
+      match.events.includes('workflow_dispatch'),
+      /smoke|characterization/.test(command),
+    );
+  }
+});
+
+test('scheduled jobs remain visible and step event guards apply only to that step', () => {
+  const results = workflowSelections(
+    [
+      'on:',
+      '  pull_request:',
+      '  schedule:',
+      'jobs:',
+      '  security:',
+      "    if: needs.detect-changes.outputs.security == 'true'",
+      '    steps:',
+      '      - run: always-selected',
+      "      - if: github.event_name == 'schedule'",
+      '        run: scheduled-only',
+      '      - run: unscheduled',
+      "        if: github.event_name != 'schedule'",
+    ].join('\n'),
+  );
+  assert.deepEqual(results, [
+    { commands: ['always-selected'], events: ['pull_request', 'schedule'] },
+    { commands: ['scheduled-only'], events: ['schedule'] },
+    { commands: ['unscheduled'], events: ['pull_request'] },
+  ]);
 });
