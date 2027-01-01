@@ -299,3 +299,8 @@ jobs:
           pnpm --filter @web/frontend build
       - name: Require complete payment and recovery evidence
         run: node scripts/ci/run-fulfillment-acceptance.mjs
+      - name: Verify width-two parity and interrupted worker cleanup
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '[verify-fulfillment-parallel]')
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci/verify-fulfillment-workers.mjs
