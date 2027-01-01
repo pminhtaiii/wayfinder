@@ -1,3 +1,4 @@
+import { redactSensitive } from '../../tests/smoke/helpers/test-utils.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
@@ -329,12 +330,36 @@ export function inventory(live = false) {
   return { mode: live ? 'collected' : 'source-estimate', ...report };
 }
 
+// Detailed inventory stays in process. Only fixed keys and counts may reach CI.
+export function inventorySummary(collect, strict = false) {
+  try {
+    const { tests, issues, accepted } = collect();
+    const counts = { files: tests.length, issues: issues.length, accepted: accepted.length };
+    for (const name of [
+      'orphan',
+      'empty',
+      'overlap',
+      'skip',
+      'expired',
+      'uncollected',
+      'collection-failed',
+    ]) {
+      counts[name] = issues.filter(({ kind }) => kind === name).length;
+    }
+    return {
+      output: redactSensitive(JSON.stringify(counts)),
+      exitCode: counts['collection-failed'] || (strict && issues.length) ? 1 : 0,
+    };
+  } catch {
+    return { output: redactSensitive(JSON.stringify({ 'collection-failed': 1 })), exitCode: 1 };
+  }
+}
+
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
-  const result = inventory(process.argv.includes('--collect'));
-  console.log(JSON.stringify(result));
-  if (
-    result.issues.some(({ kind }) => kind === 'collection-failed') ||
-    (process.argv.includes('--strict') && result.issues.length)
-  )
-    process.exitCode = 1;
+  const summary = inventorySummary(
+    () => inventory(process.argv.includes('--collect')),
+    process.argv.includes('--strict'),
+  );
+  console.log(summary.output);
+  process.exitCode = summary.exitCode;
 }
