@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Install the real hook in temporary repositories. Commit staged files at 19,999, 20,000 and 20,001 bytes. Only the last blocks for ordinary code and context, including context/tests/case.spec.ts, both tracker spellings, generated names and contract.json. Cover multibyte input and unstaged edits that disagree with the index.
 - [ ] Exercise every test family and both former allowances in the decisions. At 20,001 bytes warn with path, bytes, limit and guidance, then commit successfully. At 20,000 emit no oversize warning. Production helpers, runners and unrelated names containing test stay strict.
