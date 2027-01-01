@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] Add independent characterization cases against the original search and scorer interfaces before extraction. Pin both scoreAll with eight dimensions and the narrower price and duration behavior of scoreOffers. Keep signatures and outputs stable.
-- [ ] Compare IDs, eligibility, order, rounded scores, breakdown and explanation keys before and after for a cheap blacklisted outlier, no eligible offers, ties, missing preferences and missing baggage facts. Preserve current fallback behavior.
-- [ ] Keep eligible population, statistics and weights together. Group contributions with explanations behind the scorer. Show that callers need no additional steps and every edited implementation file passes the staged size check.
+- [x] Add independent characterization cases against the original search and scorer interfaces before extraction. Pin both scoreAll with eight dimensions and the narrower price and duration behavior of scoreOffers. Keep signatures and outputs stable.
+- [x] Compare IDs, eligibility, order, rounded scores, breakdown and explanation keys before and after for a cheap blacklisted outlier, no eligible offers, ties, missing preferences and missing baggage facts. Preserve current fallback behavior.
+- [x] Keep eligible population, statistics and weights together. Group contributions with explanations behind the scorer. Show that callers need no additional steps and every edited implementation file passes the staged size check.
 
 ## Ownership and verification
 
