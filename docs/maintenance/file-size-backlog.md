@@ -47,14 +47,27 @@ These are candidates for future work. An unchanged file here does not stop unrel
 
 ### Web
 
-Use the fixture environment with real flows disabled. After `pnpm --dir apps/web exec playwright test`, supply the arguments below. Check narrow and wide layouts manually for style changes.
+Keep real flows disabled. For the first three rows, append the listed arguments to `pnpm --dir apps/web exec playwright test`. Use the disposable API for suites that exercise authentication. Check narrow and wide layouts manually for style changes.
 
 | Files | Decision and observable contract | Risk and dependency | Playwright arguments |
 | --- | --- | --- | --- |
 | `apps/web/components/bookings/BookingDetail.tsx` | Separate allowed actions from presentation. Keep the same cancellation and recovery controls. | High. Pin booking states and user permissions. | `--config=tests/playwright.config.ts tests/bookings.spec.ts` |
 | `apps/web/components/checkout/AncillarySelectionClient.tsx` | Isolate selection and repricing. Keep totals and restoration of prior selections stable. | High. Use fixture offers and passenger IDs. | `--config=tests/playwright.ancillary.config.ts tests/ancillary-selection-state.spec.ts` |
 | `apps/web/components/profile/TravelerProfileForm.tsx`<br>`apps/web/components/profile/TravelerProfilePrototype.tsx` | Share only equivalent field rules. Preserve validation feedback and submitted fields. | Medium. Confirm which prototype routes still have callers. | `--config=tests/playwright.config.ts tests/traveler-profile.spec.ts` |
-| `apps/web/app/globals.css` | Separate base styles from component rules. Preserve cascade order, focus states and breakpoints. | Medium. Capture representative pages and current stylesheet order first. | `--config=tests/playwright.config.ts tests/characterization/` |
+| `apps/web/app/globals.css` | Separate base styles from component rules. Preserve cascade order, focus states and breakpoints. | Medium. Capture representative pages and current stylesheet order first. | Use the fixture-only command below. |
+
+Run the CSS characterization suite from the repository root in PowerShell. The frontend-only flag skips API startup and the health check. Restore the previous setting so later suites can start their API.
+
+```powershell
+$previous = $env:PLAYWRIGHT_FRONTEND_ONLY
+try {
+  $env:PLAYWRIGHT_FRONTEND_ONLY = 'true'
+  pnpm --filter @web/frontend test:characterization
+  if ($LASTEXITCODE -ne 0) { throw "Characterization failed with exit code $LASTEXITCODE" }
+} finally {
+  $env:PLAYWRIGHT_FRONTEND_ONLY = $previous
+}
+```
 
 ### Contributor tooling
 
