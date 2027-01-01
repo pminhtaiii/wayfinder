@@ -120,6 +120,7 @@ type ContainerInspection = {
 
 const ownedRuns = new Map<string, OwnedRun>();
 const pendingAllocations = new Map<string, PendingAllocationCleanup>();
+const workerLabel = 'com.booking.fulfillment-harness.worker';
 const ownerLabel = 'com.booking.fulfillment-harness.owner';
 const runLabel = 'com.booking.fulfillment-harness.run-id';
 const ownerValue = 'fulfillment-harness-driver';
@@ -343,6 +344,9 @@ function inspectOwnedContainer(containerId: string): ContainerInspection {
   if (!isRecord(decoded)) throw new Error('Redis owner labels are missing');
   const runId = decoded[runLabel];
   const owner = decoded[ownerLabel];
+  if (decoded[workerLabel] !== process.env.FULFILLMENT_WORKER_ID) {
+    throw new Error('Redis worker label does not match the allocation');
+  }
   if (typeof runId !== 'string' || typeof owner !== 'string' || id !== containerId) {
     throw new Error('Redis owner labels do not match the allocated container');
   }
@@ -363,6 +367,10 @@ function startRedisContainer(
     [ownerLabel]: ownerValue,
     [runLabel]: runId,
   };
+  const worker = process.env.FULFILLMENT_WORKER_ID;
+  if (worker !== undefined && !/^[a-f0-9]{32}$/.test(worker)) {
+    throw new Error('Invalid Redis worker label');
+  }
   const argumentsList = [
     'run',
     '--detach',
@@ -372,6 +380,7 @@ function startRedisContainer(
     ownerLabel + '=' + labels[ownerLabel],
     '--label',
     runLabel + '=' + labels[runLabel],
+    ...(worker ? ['--label', workerLabel + '=' + worker] : []),
     '--publish',
     '127.0.0.1::6379',
     redisImage,
