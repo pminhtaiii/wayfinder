@@ -274,12 +274,10 @@ export function prepareStoredOffer(
 
   const candidate = completedOffer;
 
-  // 1. Check id is non-empty string
   if (typeof candidate.id !== 'string' || candidate.id.trim() === '') {
     return null;
   }
 
-  // 2. Check total_amount is string and valid positive number
   if (typeof candidate.total_amount !== 'string' || candidate.total_amount.trim() === '') {
     return null;
   }
@@ -288,7 +286,6 @@ export function prepareStoredOffer(
     return null;
   }
 
-  // 3. Check total_currency is non-empty string
   if (
     typeof candidate.total_currency !== 'string' ||
     candidate.total_currency.trim() === ''
@@ -296,14 +293,12 @@ export function prepareStoredOffer(
     return null;
   }
 
-  // 4. Check slices is non-empty array
   if (!Array.isArray(candidate.slices) || candidate.slices.length === 0) {
     return null;
   }
 
   const normalizedSlices: Record<string, unknown>[] = [];
 
-  // 5. Each slice must have non-empty segments array with valid origins/destinations/timestamps
   for (const slice of candidate.slices) {
     if (!isUnknownRecord(slice)) return null;
     if (!Array.isArray(slice.segments) || slice.segments.length === 0) {

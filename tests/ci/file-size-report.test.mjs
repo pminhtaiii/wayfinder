@@ -46,6 +46,8 @@ test('index inventory reports exact boundaries, exclusions and signed growth ind
   git('mv', 'tests/old.js', 'moved.js');
   put('app.ts', 20_001);
   put('tests/helpers.py', 20_001);
+  put('apps/web/tests/handoff-cookie.unit.mts', 20_001);
+  put('tests/support/helper.cts', 20_001);
   put('tests/small.ts', 20_000);
   put('tests/data.json', 21_000);
   put('asset.dat', Buffer.from([1, 0]));
@@ -69,8 +71,10 @@ test('index inventory reports exact boundaries, exclusions and signed growth ind
     assert.equal(byPath.get(`context/tests/${size}.spec.ts`).severity, severity);
     assert.equal(byPath.get(`code/${size}.ts`).severity, severity);
   }
-  assert.deepEqual(counts.category, { implementation: 7, context: 4, test: 2, excluded: 2 });
-  assert.deepEqual(counts.severity, { quiet: 4, advisory: 4, warning: 1, blocker: 4, excluded: 2 });
+  assert.deepEqual(counts.category, { implementation: 7, context: 4, test: 4, excluded: 2 });
+  assert.deepEqual(counts.severity, { quiet: 4, advisory: 4, warning: 3, blocker: 4, excluded: 2 });
+  assert.equal(byPath.get('apps/web/tests/handoff-cookie.unit.mts').severity, 'warning');
+  assert.equal(byPath.get('tests/support/helper.cts').severity, 'warning');
   assert.equal(byPath.get('tests/data.json').reason, 'test data');
   assert.equal(byPath.get('asset.dat').reason, 'binary');
   assert.equal(byPath.get('tests/small.ts').severity, 'quiet');

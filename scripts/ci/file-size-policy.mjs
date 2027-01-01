@@ -2,7 +2,7 @@ export const LIMIT_BYTES = 20_000;
 
 const LOCKFILES = new Set(['bun.lock', 'bun.lockb', 'npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'uv.lock', 'yarn.lock']);
 const TEST_ROOTS = ['tests/', 'apps/api/test/', 'apps/web/tests/', 'apps/agent/tests/'];
-const TEST_CODE = /\.(?:[jt]sx?|[cm]js|py)$/;
+const TEST_CODE = /\.(?:[jt]sx?|[cm][jt]s|py)$/;
 
 export function stagedLimit(path, status) {
   const name = path.toLowerCase();

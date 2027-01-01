@@ -13,6 +13,8 @@ At clean commit `30bddaaeceec6fd560118b17032bb6a2cdbf540d`, run `node scripts/ci
 
 Join the 160 unique paths in the original issue by exact case-sensitive path. Count absent paths as removed, then separate exclusions, warnings and blockers. The remaining matched paths fit. Check for warnings and blockers outside that set. All 160 originals matched once. Across the whole checkout, 21 context files, 918 implementation files (including documentation), 622 test files and 336 exclusions reconcile to 1,369 quiet, 16 advisory, 137 warning, 39 blocker and 336 excluded entries. All context files fit.
 
+After this snapshot, the backlog added one document and the TypeScript module rule reclassified `apps/web/tests/handoff-cookie.unit.mts` as test code. Both fit. The resulting 1,898 files include 623 tests and 918 implementation or documentation files. Warning and blocker totals are unchanged.
+
 The six that fit now are `apps/api/src/flight-match/flight-match-scorer.service.ts`, `apps/api/src/supplier/search/flight-offer.normalizer.ts`, `context/architecture.md`, `context/code-standards.md`, `context/library-docs.md` and `docs/security/tool-boundary-validation.md`.
 
 The 22 additional warnings are 20 root test files plus `apps/api/src/chat-handoff/chat-handoff.service.spec.ts` and `apps/api/test/flights-match-scoring.e2e-spec.ts`, which lost their edit allowances. Test code and support can grow. Group cases by observable behavior and preserve coverage. Root test data such as JSON snapshots stays excluded. Runner tooling and historical archives remain subject to limits. Never edit protected E2E cases, fixtures or runners without explicit approval.

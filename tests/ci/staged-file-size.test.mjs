@@ -339,6 +339,7 @@ test('context overrides test, generated, lockfile and binary exceptions at the s
 test('test code warns without preventing a commit, even for edits of formerly exempt suites', async t => {
   const { stage, attempt, git } = await withHook(t);
   const paths = [
+    'apps/web/tests/handoff-cookie.unit.mts', 'tests/support/helper.cts', 'src/widget.test.mts', 'src/view.spec.cts',
     'tests/support/clock.js', 'tests/hooks.cjs', 'apps/api/test/harness.ts', 'apps/web/tests/fixture.jsx',
     'apps/agent/tests/helpers.py', 'src/card.test.tsx', 'lib/demo.spec.mjs', 'lib/demo.e2e-spec.ts',
     'src/test_routes.py', 'src/mapping_test.py', 'src/example.spec.py', 'apps/agent/tests/test_chat_turn_runner.py',
@@ -363,7 +364,7 @@ test('mixed commits show all warnings and blockers, and whitespace errors still 
   const before = git('rev-parse', 'HEAD');
   const blockers = [
     'scripts/ci/worker.test.mjs', 'apps/web/tests/playwright.checkout.config.ts', 'tests/jest.config.cjs',
-    'tests/runner.js', 'apps/web/scripts/run-node-tests.mjs', 'src/latest.py', 'src/testing/helper.ts',
+    'tests/jest.config.cts', 'apps/web/tests/playwright.config.mts', 'tests/runner.js', 'apps/web/scripts/run-node-tests.mjs', 'src/latest.py', 'src/testing/helper.ts',
   ];
   await stage(['tests/fixture.cjs', 'apps/api/test/helper.ts', ...blockers], 20_001);
   const result = attempt();

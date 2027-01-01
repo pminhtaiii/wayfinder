@@ -1,4 +1,4 @@
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModule } from '@nestjs/testing';
 import { FlightSearchOrchestratorService } from '@/flights/flight-search-orchestrator.service';
 import { ProfileService } from '@/profile/profile.service';
 import type { FlightOffer } from '@/supplier/search/flight-search.port';
@@ -6,7 +6,9 @@ import { CategoryRankerService } from './category-ranker.service';
 import { FlightMatchScorerService } from './flight-match-scorer.service';
 import type { FlightMatchInput, ScoredOffer, ScoringPreferences } from './flight-match.types';
 
-const scorer = new FlightMatchScorerService();
+let fixture: TestingModule;
+let scorer: FlightMatchScorerService;
+
 const noPreferences: ScoringPreferences = {
   preferredAirlines: [],
   blacklistedAirlines: [],
@@ -41,13 +43,25 @@ const blocked = {
 };
 const offers = [blocked, other, best];
 
-function ranking(results: readonly ScoredOffer[]) {
+beforeAll(async () => {
+  fixture = await Test.createTestingModule({
+    providers: [
+      FlightSearchOrchestratorService, FlightMatchScorerService, CategoryRankerService,
+      { provide: ProfileService, useValue: { getScoringPreferences: async () => preferences } },
+    ],
+  }).compile();
+  scorer = fixture.get(FlightMatchScorerService);
+});
+
+afterAll(() => fixture.close());
+
+function ranking(results: readonly ScoredOffer[]): Array<[string, boolean, number | null]> {
   return results.map(({ offer, matchResult }) => [
     offer.id, matchResult.eligibility.eligible, matchResult.score,
   ]);
 }
 
-function breakdown(result: ScoredOffer) {
+function breakdown(result: ScoredOffer): Array<[string, number, string]> {
   return result.matchResult.breakdown.map(d => [d.dimension, d.contribution, d.explanation.key]);
 }
 
@@ -134,13 +148,7 @@ function searchOffer(matchInput: FlightMatchInput): FlightOffer {
 }
 
 it('returns personalized search results tied to their original IDs and falls back for guests', async () => {
-  const module = await Test.createTestingModule({
-    providers: [
-      FlightSearchOrchestratorService, FlightMatchScorerService, CategoryRankerService,
-      { provide: ProfileService, useValue: { getScoringPreferences: async () => preferences } },
-    ],
-  }).compile();
-  const search = module.get(FlightSearchOrchestratorService);
+  const search = fixture.get(FlightSearchOrchestratorService);
   const request = {
     offers: offers.map(searchOffer), searchHash: 'parity', cached: false,
     query: { origin: 'SFO', destination: 'JFK', departureDate: '2027-08-01', adults: 1 },
@@ -153,5 +161,4 @@ it('returns personalized search results tied to their original IDs and falls bac
   const guest = await search.orchestrateSearch(request);
   expect(guest.mode).toBe('RANKED');
   expect(guest.results.map(result => result.scoredOffer.matchResult)).toEqual([null, null, null]);
-  await module.close();
 });
