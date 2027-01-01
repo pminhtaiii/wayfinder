@@ -1,0 +1,14 @@
+# Decisions and authorization
+
+The user requested planning and GitHub publication of the spec and tickets, delegated the breakdown and explicitly agreed to temporary Git commits, context navigation checks and public behavior tests. The hard context cap and warning-only test size are required. The 18,000-byte early advisory, pilot selection and report design are planning choices. Publication and readiness confer no implementation, merge, closure or deployment authority. Preserve existing E2E assertions, fixtures and runners. Changes to them require explicit permission.
+
+## Priority and scope
+
+1. Use existing staged regular-file eligibility and merge identity rules. A destination under top-level context/ always has a 20,000-byte cap, including nested tests, generated names, lockfile names and binary content. No path or binary exclusion overrides this. The independent context command checks the complete tracked regular-file index without merge exceptions. Use normalized Git paths and case-insensitive classification.
+2. Elsewhere preserve current binary, generated, lockfile, specs/, dependency and output exclusions. Keep existing documentation and workflow allowances. Replace the root tests/ blanket skip for executable test code with warnings. Keep root non-code data and reference material excluded. Other fixtures retain current policy.
+3. Warn above 20,000 for JS/TS (including JSX, TSX, CJS and MJS) and Python test code and test-only support in tests/, apps/api/test/, apps/web/tests/ and apps/agent/tests/. Also recognize colocated .spec., .test., .e2e-spec. suffixes before these extensions, and Python test_*.py or *_test.py. Exclude actual runner entry points and runner configuration from warning treatment (including Playwright and Jest configs), keep production and scripts/ tooling strict. Test-looking names within context never win. Remove edit allowances for chat-handoff.service.spec.ts and flights-match-scoring.e2e-spec.ts. Warnings suggest grouping by observable behavior without deleting coverage. No waiver or secondary size veto.
+4. Otherwise preserve existing limits, default 20,000 inclusive. Report all applicable warnings even alongside failures. No change to whitespace checks. For tracked inventory evaluate paths as in-place edits, except staged additions, copies and renames use destination rules. Inventory reports intrinsic size even for unchanged and merge-reused blobs. Label these distinctions. Growth compares the same path at HEAD, additions use zero. No need to infer rename ancestry.
+
+## Dependencies
+
+03 consumes the policy delivered by 01. 06 requires the deterministic inventory from 03. The independent context check can enforce the fixed cap without importing the new policy. Both pilots add independent tests and can pass the old hook. Their shared search suite is read-only. Avoid unrelated edits and keep each pilot independently reviewable.
