@@ -22,6 +22,10 @@ async function main(args) {
   }
   const controller = new AbortController();
   const interrupt = () => controller.abort();
+  if (process.send) {
+    process.once('disconnect', interrupt);
+    if (!process.connected) interrupt();
+  }
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
   try {
@@ -40,6 +44,7 @@ async function main(args) {
     controller.signal.throwIfAborted();
     writeFileSync(file, JSON.stringify(receipt), { flag: 'wx', mode: 0o600 });
   } finally {
+    process.off('disconnect', interrupt);
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', interrupt);
   }

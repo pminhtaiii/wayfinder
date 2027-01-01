@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { existsSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { planFulfillment, verifyFulfillment } from '../../scripts/ci/fulfillment-manifest.mjs';
 import { requiredVariants } from '../../scripts/ci/fulfillment-evidence.mjs';
@@ -106,7 +106,12 @@ test('aborting one active partition cleans up only that partition, even after a 
       }),
     );
     const runtime = controlled(partition, async ({ env }) => {
-      states[partition] = { directory: dirname(env.FULFILLMENT_EVIDENCE), runtime };
+      const directory = dirname(env.FULFILLMENT_EVIDENCE);
+      assert.equal(env.TMPDIR, directory);
+      assert.equal(env.TEMP, directory);
+      assert.equal(env.TMP, directory);
+      const profile = mkdtempSync(join(env.TMPDIR, 'playwright_chromiumdev_profile-'));
+      states[partition] = { directory, runtime, profile };
       mark();
       await new Promise((resolve) => {
         gates[partition] = resolve;
@@ -122,6 +127,8 @@ test('aborting one active partition cleans up only that partition, even after a 
   try {
     await assert.rejects(first, { name: 'AbortError' });
     assert.equal(states[0].runtime.active(), false);
+    assert.equal(existsSync(states[0].profile), false);
+    assert.equal(existsSync(states[1].profile), true);
     assert.equal(existsSync(states[0].directory), false);
     assert.equal(states[1].runtime.active(), true);
     assert.equal(existsSync(states[1].directory), true);

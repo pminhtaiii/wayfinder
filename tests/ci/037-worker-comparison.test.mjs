@@ -98,3 +98,51 @@ test('a failed interruption check rejects the comparison and cleans receipts', a
   assert.equal(runtime.files.length, 5);
   assert.ok(runtime.files.every((file) => !existsSync(file)));
 });
+import { EventEmitter } from 'node:events';
+import { runComparison } from '../../scripts/ci/verify-fulfillment-workers.mjs';
+
+for (const event of ['SIGINT', 'SIGTERM']) {
+  test(event + ' stops the in-process probe and waits for peer cleanup', async () => {
+    const emitter = new EventEmitter();
+    const runtime = fixture();
+    const launch = runtime.launch;
+    const cleaned = [];
+    runtime.launch = async (assignment, file, policy, signal) => {
+      if (assignment.lane !== 'timeout') return launch(assignment, file);
+      await new Promise((done) => signal.addEventListener('abort', done, { once: true }));
+      await new Promise((done) => setImmediate(done));
+      cleaned.push('peer');
+      throw signal.reason;
+    };
+    runtime.probe = async (startPeer, policy, signal) => {
+      const peer = startPeer();
+      emitter.emit(event);
+      assert.ok(signal.aborted);
+      cleaned.push('probe');
+      await peer;
+    };
+    await assert.rejects(runComparison(revision, runtime, emitter), { name: 'AbortError' });
+    assert.deepEqual(cleaned, ['probe', 'peer']);
+    assert.equal(emitter.listenerCount(event), 0);
+    assert.ok(runtime.files.every((file) => !existsSync(file)));
+  });
+}
+test('termination during normal comparison waits for both partitions and starts no later lanes', async () => {
+  const events = new EventEmitter();
+  const active = [];
+  const cleaned = [];
+  const runtime = fixture();
+  runtime.launch = async (assignment, file, policy, signal) => {
+    active.push(assignment.lane);
+    await new Promise((done) => {
+      signal.addEventListener('abort', done, { once: true });
+      if (active.length === 2) events.emit('SIGTERM');
+    });
+    await new Promise((done) => setImmediate(done));
+    cleaned.push(assignment.partition);
+    throw signal.reason;
+  };
+  await assert.rejects(runComparison(revision, runtime, events), { name: 'AbortError' });
+  assert.deepEqual(active, ['browser', 'browser']);
+  assert.deepEqual(cleaned.sort(), [0, 1]);
+});
