@@ -35,6 +35,25 @@ test('working estimates accept the pnpm separator and use a zero baseline before
   assert.match(text, /advisory.*new code\.ts.*18000 bytes.*\+18000.*implementation.*20000/i);
 });
 
+test('requested paths show quiet sizes and exclusions while tracked text lists only findings', t => {
+  const { put, git, output } = checkout(t);
+  put('app.ts', 21_000);
+  git('add', 'app.ts');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base');
+  put('app.ts', 17_999);
+  put('tests/data.json', 100);
+  put('large.ts', 20_001);
+  git('add', '.');
+
+  const text = output('--', 'app.ts', 'tests/data.json');
+  assert.match(text, /quiet.*app\.ts.*17999 bytes.*-3001 vs HEAD.*implementation limit 20000.*No size action/);
+  assert.match(text, /excluded.*tests\/data\.json.*100 bytes.*\+100 vs HEAD.*test data/);
+  assert.doesNotMatch(text, /limit null|large\.ts/);
+
+  const tracked = output('--tracked');
+  assert.match(tracked, /blocker.*large\.ts/);
+  assert.doesNotMatch(tracked, /app\.ts|tests\/data\.json/);
+});
 
 test('index inventory reports exact boundaries, exclusions and signed growth independent of unstaged edits', t => {
   const { cwd, put, git, output } = checkout(t);
