@@ -96,10 +96,15 @@ function labels(values) {
   return JSON.stringify([...values].sort());
 }
 
-function compare({ mode, width, requiredNames, pairs, superseded = [] }) {
+function compare({ mode, width, requiredNames, benchmarkNames, pairs, superseded = [] }) {
   check(['observed', 'modeled'].includes(mode) && [2, 4].includes(width));
   check(Array.isArray(pairs) && pairs.length > 0 && Array.isArray(superseded));
   labels(requiredNames);
+  // Both name lists are policy inputs, independent of worker-supplied job metadata.
+  if (mode === 'modeled') {
+    labels(benchmarkNames);
+    check(benchmarkNames.every((name) => requiredNames.includes(name)));
+  }
   const commits = new Set();
   const supplemental = new Map();
   const ids = new Set();
@@ -120,6 +125,7 @@ function compare({ mode, width, requiredNames, pairs, superseded = [] }) {
       for (const job of run.jobs) {
         // A shared runtime export may be reused for both modeled widths.
         if (mode === 'modeled' && run.supplemental === true) {
+          check(!benchmarkNames.includes(job.name));
           const record = JSON.stringify([
             row.sha,
             run.created_at,

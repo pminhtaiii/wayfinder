@@ -89,6 +89,7 @@ test('model aligns equivalent workflows from a different day, observation preser
   }
   assert.equal(timings.compareTimings(input).candidate.medianSeconds, 86480);
   input.mode = 'modeled';
+  input.benchmarkNames = ['fulfillment'];
   const report = timings.compareTimings(input);
   assert.equal(report.mode, 'modeled');
   assert.equal(report.candidate.medianSeconds, 360);
@@ -163,6 +164,7 @@ test('separate superseded compute without exposing raw export fields', () => {
 test('modeled PRs can reuse the same supplemental runtime jobs, never the benchmark jobs', () => {
   const input = sample();
   input.mode = 'modeled';
+  input.benchmarkNames = ['fulfillment'];
   for (const { serial, candidate } of input.pairs) {
     for (const row of [serial, candidate]) {
       row.workflows[0].jobs.pop();
@@ -187,4 +189,30 @@ test('reported dependency delays are separate from the initial queue and runner 
   assert.equal(metrics.queueSeconds, 20);
   assert.equal(metrics.dependencyWaitSeconds, 80);
   assert.equal(metrics.runnerMinutes, 330 / 60);
+});
+
+test('modeled reports require a policy benchmark', () => {
+  const input = sample();
+  input.mode = 'modeled';
+  for (const benchmarkNames of [undefined, [], ['absent'], ['fulfillment', 'fulfillment']]) {
+    assert.equal(
+      timings.compareTimings({ ...input, benchmarkNames }).decision,
+      'insufficient-data',
+    );
+  }
+});
+test('reject shared fulfillment even with unique lint', () => {
+  const input = sample();
+  input.mode = 'modeled';
+  input.benchmarkNames = ['fulfillment'];
+  for (const { serial, candidate } of input.pairs) {
+    for (const row of [serial, candidate]) {
+      const run = row.workflows[0];
+      const fulfillment = run.jobs.shift();
+      fulfillment.id = 30000 + row.sha.charCodeAt(0) * 10 + row.width;
+      fulfillment.completed_at = at(row.width === 1 ? 600 : 360);
+      row.workflows.push({ ...run, supplemental: true, jobs: [fulfillment] });
+    }
+  }
+  assert.equal(timings.compareTimings(input).decision, 'insufficient-data');
 });
