@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** pending-dependencies
+**Status:** in-progress
 
 - [ ] At a recorded clean commit, reconcile the 160 original paths with the tracked report by exact path. Account for resolved, removed, excluded, warning and blocking paths plus new findings. Require category totals to reconcile with the report and no duplicate or missing original paths.
 - [ ] Group remaining blockers by responsibility. For each group give paths, owning decision, caller-visible invariant, focused command, risk and dependencies. Cover booking intent, chat handoff, payments, web, agent, scripts, styles, Prisma and documentation where outstanding. Distinguish test support from fixtures and archives.
