@@ -112,3 +112,29 @@ test('Playwright helper registrations belong to the top-level spec even in neste
   assert.equal(entry.file, file);
   assert.deepEqual(entry.ids, ['replay', 'refund']);
 });
+
+test('CLI summaries never include dynamic case names, commands or error messages', async () => {
+  const { inventorySummary } = await import('../../scripts/ci/test-inventory.mjs');
+  const result = inventorySummary(() => ({
+    tests: [{ ids: ['private-case'], selections: [{ command: 'private-command' }] }],
+    accepted: [],
+    issues: [{ kind: 'orphan', file: 'private-path' }, { kind: 'private-issue' }],
+  }));
+  assert.deepEqual(JSON.parse(result.output), {
+    files: 1,
+    issues: 2,
+    accepted: 0,
+    orphan: 1,
+    empty: 0,
+    overlap: 0,
+    skip: 0,
+    expired: 0,
+    uncollected: 0,
+    'collection-failed': 0,
+  });
+  const failure = inventorySummary(() => {
+    throw Error('private-path');
+  });
+  assert.equal(failure.exitCode, 1);
+  assert.deepEqual(JSON.parse(failure.output), { 'collection-failed': 1 });
+});
