@@ -108,9 +108,9 @@ function inventory(files) {
 function print(files, label) {
   console.log(label);
   for (const { path, bytes, growth, category, limit, severity, action } of files) {
-    if (severity === 'quiet' || severity === 'excluded') continue;
     const delta = growth >= 0 ? '+' + growth : growth;
-    console.log(`${severity} ${JSON.stringify(path)} ${bytes} bytes (${delta} vs HEAD) ${category} limit ${limit}. ${action}`);
+    const detail = limit === null ? action : `${category} limit ${limit}. ${action}`;
+    console.log(`${severity} ${JSON.stringify(path)} ${bytes} bytes (${delta} vs HEAD) ${detail}`);
   }
 }
 
@@ -126,7 +126,10 @@ function main(args) {
   if (tracked) {
     const files = indexFiles(root, head);
     if (json) console.log(JSON.stringify(inventory(files)));
-    else print(files, 'Index measurements including unchanged files and exact merge reuse');
+    else {
+      const findings = files.filter(({ severity }) => severity !== 'quiet' && severity !== 'excluded');
+      print(findings, 'Index measurements including unchanged files and exact merge reuse');
+    }
     return;
   }
   print(args.map(path => workingFile(root, head, path)), 'Working tree estimates (before Git filters)');
