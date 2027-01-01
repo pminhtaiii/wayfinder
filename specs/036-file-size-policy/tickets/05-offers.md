@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Pin current public normalizer and search results before extraction with synthetic matching live and stored offers. Compare identifiers, travel durations, local hours, cabin, carrier and passenger mapping where present, preserving representation-specific differences.
 - [ ] Assert exact pre-change outcomes for missing segments, impossible dates, offsets, overnight travel, malformed durations and missing optional fields. Preserve rejection reasons, omissions and null results including intentionally different handling.
