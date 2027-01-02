@@ -5,7 +5,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { verificationSummaryForHead, recordVerificationReceipt, verificationSummary, verifyVerificationReceipt } from '../../scripts/agents/verification-receipt.mjs';
+import { fixture as contextFixture, git, run } from './support/agent-context-fixture.mjs';
+import { verificationSummaryForHead } from '../../scripts/agents/agent-context-resume.mjs';
+import { recordVerificationReceipt, verificationSummary, verifyVerificationReceipt } from '../../scripts/agents/verification-receipt.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -173,6 +175,26 @@ test('rejects traversal and linked evidence without following it outside the che
   await symlink(tmpdir(), link, 'junction');
   f.artifact.path = '.agent-work/linked/outside.log';
   await assert.rejects(recordVerificationReceipt(await f.save()), /linked|regular/);
+});
+
+test('isolated resume CLI reads a matching advisory receipt without the assignment verifier', async t => {
+  const current = await contextFixture(t);
+  const { root } = current;
+  await writeFile(join(root, '.git', 'info', 'exclude'), 'private.env\nuntracked.txt\n');
+  const sha = git(root, ['rev-parse', 'HEAD']);
+  const dir = join(root, '.agent-work', 'verification');
+  await mkdir(dir, { recursive: true });
+  const receipt = {
+    sha, run: 123, attempt: 2, merger: 'PASS',
+    tickets: [{ ticket: '05', criteria: ['cleanup'], ledgerPending: true, approvals: ['review'] }],
+  };
+  await writeFile(join(dir, sha + '.json'), JSON.stringify(receipt));
+  const result = run(current, ['resume']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /CI run 123 attempt 2, recorded merger PASS/);
+  assert.match(result.stdout, /Ledger updates pending: 05/);
+  assert.match(result.stdout, /Approvals outstanding: review/);
+  assert.equal(git(root, ['status', '--porcelain']), '');
 });
 
 test('resume distinguishes 05/06 evidence from pending ledger changes and approvals', async (t) => {

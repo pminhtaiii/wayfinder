@@ -1,8 +1,42 @@
-import { verificationSummaryForHead } from './verification-receipt.mjs';
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { git as agentStoreGit, repository as agentRepository, samePath as canonicalSamePath } from './agent-store.mjs';
 import { checkout, fail, normalizedRepoPath, parseTasks, repoFile } from './agent-context-common.mjs';
+
+// Local handoff notes are advisory. Never feed them into assignment acceptance.
+export async function verificationSummaryForHead(root, head, dirty) {
+  const label = 'Local verification (unverified, no authorization): ';
+  if (dirty) return label + 'changed checkout; commit evidence does not cover edits.';
+  if (!/^[a-f0-9]{40}$/.test(head)) return label + 'invalid HEAD.';
+  const validList = list => Array.isArray(list) && new Set(list).size === list.length &&
+    list.every(item => typeof item === 'string' && item.trim() && item.length <= 160 && !/\p{C}/u.test(item));
+  const positive = n => Number.isSafeInteger(n) && n > 0;
+  try {
+    let path = root;
+    for (const part of ['.agent-work', 'verification', head + '.json']) {
+      path = resolve(path, part);
+      const info = await lstat(path);
+      if (part.endsWith('.json') ? !info.isFile() || info.size > 32768 : !info.isDirectory()) return label + 'invalid path.';
+    }
+    const { sha, run, attempt, merger, tickets } = JSON.parse(await readFile(path, 'utf8'));
+    if (sha !== head) return label + 'stale SHA.';
+    if (!positive(run) || !positive(attempt) || !['PASS', 'FAIL', 'BLOCKED'].includes(merger) ||
+      !Array.isArray(tickets) || !tickets.length || !validList(tickets.map(row => row.ticket)) ||
+      tickets.some(row => !validList(row.criteria) || !row.criteria.length || !validList(row.approvals) || typeof row.ledgerPending !== 'boolean')) {
+      return label + 'invalid receipt.';
+    }
+    const pending = tickets.filter(row => row.ledgerPending).map(row => row.ticket);
+    const approvals = [...new Set(tickets.flatMap(row => row.approvals))];
+    return [
+      label + `CI run ${run} attempt ${attempt}, recorded merger ${merger}`,
+      ...tickets.map(row => '  ' + row.ticket + ' ' + row.criteria.join(', ')),
+      'Ledger updates pending: ' + (pending.join(', ') || 'none reported'),
+      'Approvals outstanding: ' + (approvals.join(', ') || 'none reported'),
+    ].join('\n');
+  } catch (error) {
+    return label + (error.code === 'ENOENT' ? 'missing receipt.' : 'invalid or unreadable receipt.');
+  }
+}
 
 function changedPaths(output) {
   const records = output.split('\0');
